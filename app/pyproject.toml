@@ -1,0 +1,130 @@
+[project]
+name = "fxlab"
+version = "0.1.0"
+description = "Research, validation and export of rules-based Forex strategies to an MT5 template EA."
+readme = "README.md"
+requires-python = "==3.12.*"
+dependencies = [
+    "alembic>=1.14",
+    "pydantic>=2.9",
+    "pyside6>=6.8",
+    "sqlalchemy>=2.0.36",
+]
+
+[project.scripts]
+fxlab = "fxlab.cli.main:main"
+
+[project.gui-scripts]
+fxlab-ui = "fxlab.ui.app:main"
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.1",
+    "mypy>=1.13",
+    "pre-commit>=4.0",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "pytest-qt>=4.4",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fxlab"]
+
+[tool.uv]
+python-preference = "only-system"
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "N", "SIM", "RUF", "PTH", "DTZ", "S", "PL", "C4", "RET", "PT"]
+ignore = ["PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004"]
+"src/fxlab/infra/storage/migrations/versions/*" = ["N999"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "src"
+files = ["src", "tests"]
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+qt_api = "pyside6"
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["fxlab"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true
+exclude_also = ["if __name__ == .__main__.:"]
+
+# ---------------------------------------------------------------- import-linter
+# Enforces the dependency rules of section 11 / NFR-08 of the requirements doc.
+[tool.importlinter]
+root_package = "fxlab"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Core does not depend on UI, CLI, infrastructure, Qt or MetaTrader5"
+type = "forbidden"
+source_modules = [
+    "fxlab.domain",
+    "fxlab.indicators",
+    "fxlab.rules",
+    "fxlab.backtest",
+    "fxlab.research",
+    "fxlab.screening",
+    "fxlab.tracking",
+    "fxlab.registry",
+    "fxlab.export",
+    "fxlab.services",
+]
+forbidden_modules = [
+    "fxlab.ui",
+    "fxlab.cli",
+    "fxlab.bootstrap",
+    "fxlab.infra",
+    "PySide6",
+    "MetaTrader5",
+]
+
+[[tool.importlinter.contracts]]
+name = "Only the MT5 gateway imports MetaTrader5"
+type = "forbidden"
+source_modules = [
+    "fxlab.ui",
+    "fxlab.cli",
+    "fxlab.bootstrap",
+    "fxlab.infra.storage",
+    "fxlab.infra.scheduler",
+    "fxlab.infra.tester",
+]
+forbidden_modules = ["MetaTrader5"]
+
+[[tool.importlinter.contracts]]
+name = "Entry points sit on top of bootstrap and services"
+type = "layers"
+layers = [
+    "fxlab.ui | fxlab.cli",
+    "fxlab.bootstrap",
+    "fxlab.services",
+]

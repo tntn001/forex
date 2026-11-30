@@ -1,0 +1,16 @@
+# Copy to fxlab.toml (git-ignored) and point the app at it:
+#   fxlab --config path\to\fxlab.toml info
+#   or set FXLAB_CONFIG=path\to\fxlab.toml
+# Without a settings file the defaults below apply.
+# Never put MT5 passwords here (NFR-06).
+
+[paths]
+# Relative paths are resolved against this file's folder.
+# Default: %LOCALAPPDATA%\FxLab
+# data_dir = "../var"
+
+[logging]
+level = "INFO"            # DEBUG, INFO, WARNING, ERROR, CRITICAL
+console = true
+file_max_bytes = 10485760
+file_backup_count = 10

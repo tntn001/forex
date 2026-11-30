@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+# MetaEditor expects CRLF; .mq5/.mqh may be UTF-16, keep them byte-exact.
+*.mq5 -text
+*.mqh -text
+*.set -text
+*.ex5 binary
+*.parquet binary
