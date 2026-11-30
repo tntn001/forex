@@ -14,6 +14,7 @@ from fxlab.backtest.parity import MAX_PNL_DIFF, MIN_MATCH
 from fxlab.cli import ea as ea_cli
 from fxlab.cli import registry as registry_cli
 from fxlab.cli import research as research_cli
+from fxlab.cli import track as track_cli
 from fxlab.config import CONFIG_ENV_VAR, ConfigError
 from fxlab.domain.server_time import server_utc_offset
 from fxlab.export.package import ExportError
@@ -29,6 +30,7 @@ from fxlab.services.market_terms import ResearchInputError
 from fxlab.services.registry import RegistryError
 from fxlab.services.research import ResearchError
 from fxlab.services.strategy_parity import StrategyParityError
+from fxlab.services.tracking import TrackingError
 
 # A handler returns the process exit code.
 Handler = Callable[[bootstrap.AppContext, argparse.Namespace], int]
@@ -367,6 +369,7 @@ def _build_parser() -> argparse.ArgumentParser:
     research_cli.add_commands(commands, _print_table, _print_rows)
     registry_cli.add_commands(commands, _print_table, _print_rows)
     ea_cli.add_commands(commands, _print_table)
+    track_cli.add_commands(commands, _print_table, _print_rows)
     return parser
 
 
@@ -391,6 +394,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         TransitionError,
         ExportError,
         EaTestError,
+        TrackingError,
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

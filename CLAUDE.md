@@ -24,6 +24,11 @@ Requirements: `docs/01_Technical_Requirements_MVP.md` (source of truth; mileston
   `.\tools\install-mql5-tools.ps1`). `uv run fxlab ea test` (MT5 closed) runs the 22 tester
   scenarios (config errors, every RK limit); `fxlab ea list`. In the tester the EA uses
   Common/Files/fxapp/tester, never fxapp. Report: docs/03_M7_EA_Test_Report.md.
+- Tracking (M8): `uv run fxlab track run [--no-update]` (one pass: data update, paper trades,
+  EA journal import from Common/Files/fxapp/journal, reconciliation, alerts), `track watch`
+  (after every H1 close), `track add ID --reason`, `status`, `report ID`, `alerts [--ack ID]`.
+  Alerts only suggest (FR-54). Report: docs/04_M8_Shadow_Tracking.md. Tests isolate APPDATA:
+  never let a test touch the real MT5 Common/Files.
 - Backtest golden (M3): `tests/golden/expected/*.json` changes only after review; accept with
   `$env:FXLAB_UPDATE_GOLDEN = "1"; uv run pytest tests/golden`.
 - New migration: `uv run alembic revision -m "..."` (files in `src/fxlab/infra/storage/migrations/versions`)

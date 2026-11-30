@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -12,7 +13,7 @@ from sqlalchemy import Engine
 from fxlab.config import Settings, load_settings
 from fxlab.infra.code_version import CodeVersion, get_code_version
 from fxlab.infra.logs import configure_logging
-from fxlab.infra.mt5.ea_files import TesterEaFiles
+from fxlab.infra.mt5.ea_files import EaJournals, TesterEaFiles
 from fxlab.infra.mt5.exports import IndicatorExportReader, StrategyExportReader
 from fxlab.infra.storage.db import create_sqlite_engine
 from fxlab.infra.storage.market_repository import SqlMarketDataRepository
@@ -20,6 +21,7 @@ from fxlab.infra.storage.migrate import current_revision, upgrade_to_head
 from fxlab.infra.storage.parquet import ParquetBarStore, ParquetSnapshotStore
 from fxlab.infra.storage.registry_repository import SqlRegistryRepository
 from fxlab.infra.storage.research_repository import ParquetResearchArtifacts, SqlResearchRepository
+from fxlab.infra.storage.tracking_repository import SqlTrackingRepository
 from fxlab.registry.versions import StrategyVersion
 from fxlab.rules.families import trend_params
 from fxlab.services.ea_tests import EaTestService
@@ -33,6 +35,7 @@ from fxlab.services.strategy_parity import (
     StrategyParityService,
     StrategyTesterPort,
 )
+from fxlab.services.tracking import TrackingService
 
 log = logging.getLogger(__name__)
 
@@ -160,4 +163,26 @@ def registry_service(ctx: AppContext) -> RegistryService:
         snapshots=SqlMarketDataRepository(ctx.engine),
         code_version=str(ctx.code_version),
         parity=parity,
+    )
+
+
+def tracking_service(ctx: AppContext) -> TrackingService:
+    """Market data updates go through the read-only MT5 gateway, one connection per run."""
+
+    def update(symbols: Sequence[str]) -> None:
+        service = market_data_service(ctx)
+        try:
+            service.update(list(symbols))
+        finally:
+            service.close()
+
+    return TrackingService(
+        store=SqlTrackingRepository(ctx.engine),
+        versions=SqlRegistryRepository(ctx.engine),
+        studies=SqlResearchRepository(ctx.engine),
+        artifacts=ParquetResearchArtifacts(ctx.settings.paths.research_dir),
+        bars=ParquetBarStore(ctx.settings.paths.market_data_dir),
+        catalog=SqlMarketDataRepository(ctx.engine),
+        journals=EaJournals(ctx.settings.mt5.common_files_dir),
+        updater=update,
     )

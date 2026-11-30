@@ -14,6 +14,7 @@ def _isolate_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Ite
     """Never touch the real per-user data folder or a developer's settings file."""
     monkeypatch.delenv(CONFIG_ENV_VAR, raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))  # MT5 Common/Files lives here
     yield
     root = logging.getLogger()
     for handler in root.handlers[:]:

@@ -248,3 +248,83 @@ audit_log = Table(
     Column("reason", String),
     Column("details", JSON, nullable=False),
 )
+
+# ---------------------------------------------------------------------- tracking (M8)
+
+tracking = Table(
+    "tracking",
+    metadata,
+    Column("version_id", Integer, ForeignKey("strategy_versions.id"), primary_key=True),
+    Column("started_at", UtcDateTime, nullable=False),  # paper signals from this bar on
+    Column("journal_stem", String(96), nullable=False),  # fxapp/journal/<stem>.csv of its EA
+    Column("added_by", String(64), nullable=False),
+    Column("reason", String),  # set when a person added a version outside the tracked states
+)
+
+paper_trades = Table(
+    "paper_trades",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("version_id", Integer, ForeignKey("strategy_versions.id"), nullable=False),
+    Column("signal_time", UtcDateTime, nullable=False),
+    Column("entry_time", UtcDateTime, nullable=False),
+    Column("exit_time", UtcDateTime, nullable=False),
+    Column("direction", Integer, nullable=False),
+    Column("lots", Float, nullable=False),
+    Column("entry_price", Float, nullable=False),
+    Column("exit_price", Float, nullable=False),
+    Column("sl", Float, nullable=False),
+    Column("tp", Float),
+    Column("exit_reason", String(16), nullable=False),
+    Column("commission", Float, nullable=False),
+    Column("execution_cost", Float, nullable=False),
+    Column("swap", Float, nullable=False),
+    Column("net_pnl", Float, nullable=False),
+    Column("r_multiple", Float, nullable=False),
+    Index("ix_paper_trades_version_id", "version_id"),
+)
+
+ea_journal = Table(
+    "ea_journal",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("journal_stem", String(96), nullable=False),
+    Column("line", Integer, nullable=False),  # data line number in the CSV, from 1
+    Column("time", UtcDateTime, nullable=False),
+    Column("event", String(32), nullable=False),
+    Column("direction", Integer, nullable=False),
+    Column("ticket", Integer, nullable=False),
+    Column("price", Float, nullable=False),
+    Column("volume", Float, nullable=False),
+    Column("sl", Float, nullable=False),
+    Column("tp", Float, nullable=False),
+    Column("reason", String, nullable=False),
+    Column("detail", String, nullable=False),
+    UniqueConstraint("journal_stem", "line"),
+)
+
+alerts = Table(
+    "alerts",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("version_id", Integer, ForeignKey("strategy_versions.id")),
+    Column("kind", String(32), nullable=False),
+    Column("severity", String(8), nullable=False),
+    Column("key", String(160), nullable=False, unique=True),  # one alert per condition
+    Column("message", String, nullable=False),
+    Column("suggestion", String, nullable=False),
+    Column("acknowledged_at", UtcDateTime),
+    Column("acknowledged_by", String(64)),
+)
+
+tracking_runs = Table(
+    "tracking_runs",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("started_at", UtcDateTime, nullable=False),
+    Column("finished_at", UtcDateTime),
+    Column("status", String(16), nullable=False),  # running | ok | failed
+    Column("error", String),
+    Column("details", JSON, nullable=False),
+)

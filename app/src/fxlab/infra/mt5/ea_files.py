@@ -1,4 +1,4 @@
-"""Files FxTemplateEA reads and writes in the Strategy Tester (MT5 Common/Files/fxapp/tester).
+"""Files FxTemplateEA reads and writes: Common/Files/fxapp/tester in the tester, fxapp otherwise.
 
 The EA uses ``fxapp/tester`` whenever it runs in the tester and ``fxapp`` otherwise, so the
 scenario files written here can never reach an EA on a demo or live chart.
@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pandas as pd
 
-TESTER_DIR = Path("fxapp") / "tester"
+LIVE_DIR = Path("fxapp")
+TESTER_DIR = LIVE_DIR / "tester"
 
 
 class TesterEaFiles:
@@ -49,7 +50,21 @@ class TesterEaFiles:
         self._file("state", f"{stem}.state").write_bytes(text.encode("ascii"))
 
     def read_journal(self, stem: str) -> pd.DataFrame | None:
-        path = self._root / "journal" / f"{stem}.csv"
-        if not path.is_file():
-            return None
-        return pd.read_csv(path, dtype={"reason": str, "detail": str}, keep_default_na=False)
+        return read_journal_csv(self._root / "journal" / f"{stem}.csv")
+
+
+class EaJournals:
+    """Journals of EAs on demo or live charts (Common/Files/fxapp/journal), read-only."""
+
+    def __init__(self, common_files_dir: Path) -> None:
+        self._dir = common_files_dir / LIVE_DIR / "journal"
+
+    def read(self, stem: str) -> pd.DataFrame | None:
+        return read_journal_csv(self._dir / f"{stem}.csv")
+
+
+def read_journal_csv(path: Path) -> pd.DataFrame | None:
+    """An EA journal (times in server seconds), or None if there is none yet."""
+    if not path.is_file():
+        return None
+    return pd.read_csv(path, dtype={"reason": str, "detail": str}, keep_default_na=False)
