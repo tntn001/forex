@@ -24,6 +24,7 @@ fxlab-ui = "fxlab.ui.app:main"
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.100",
     "import-linter>=2.1",
     "mypy>=1.13",
     "pandas-stubs>=2.2",

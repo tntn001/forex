@@ -138,3 +138,22 @@ def write_csv(frame: pd.DataFrame, path: Path) -> None:
     out[TIME] = (server - pd.Timestamp("1970-01-01")) // pd.Timedelta(seconds=1)
     path.parent.mkdir(parents=True, exist_ok=True)
     out.to_csv(path, index=False, float_format="%.10f")
+
+
+def ohlc_bars(rows: list[tuple[float, float, float, float]], start_utc: datetime) -> pd.DataFrame:
+    """Bars with the given (open, high, low, close) on consecutive trading hours."""
+    weeks = len(rows) // 100 + 2
+    times = trading_bars(start_utc, start_utc + timedelta(weeks=weeks))[TIME][: len(rows)]
+    o, h, low, c = (list(col) for col in zip(*rows, strict=True))
+    frame = pd.DataFrame(
+        {
+            TIME: times.reset_index(drop=True),
+            "open": o,
+            "high": h,
+            "low": low,
+            "close": c,
+            "tick_volume": np.full(len(rows), 100),
+            "spread": np.zeros(len(rows), dtype=np.int32),
+        }
+    )
+    return normalize_bars(frame)
