@@ -5,6 +5,7 @@ from __future__ import annotations
 from alembic import context
 from sqlalchemy import Engine
 
+from fxlab.infra.storage import tables  # noqa: F401 - registers the tables on metadata
 from fxlab.infra.storage.db import metadata
 
 config = context.config

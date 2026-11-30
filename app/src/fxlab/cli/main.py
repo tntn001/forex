@@ -1,15 +1,197 @@
-"""``fxlab`` command line entry point (FR-99)."""
+"""``fxlab`` command line entry point (FR-99). Times are printed in UTC."""
 
 from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 
 import fxlab
 from fxlab import bootstrap
 from fxlab.config import CONFIG_ENV_VAR, ConfigError
+from fxlab.domain.server_time import server_utc_offset
+from fxlab.marketdata.ports import GatewayError
+from fxlab.services.market_data import MarketDataError, MarketDataService
+
+Handler = Callable[[bootstrap.AppContext, argparse.Namespace], None]
+
+
+def _utc(value: datetime | None) -> str:
+    return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M Z") if value else "-"
+
+
+def _day(text: str) -> datetime:
+    return datetime.combine(date.fromisoformat(text), time(), tzinfo=UTC)
+
+
+def _print_table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> None:
+    cells = [[str(c) for c in header], *([str(c) for c in row] for row in rows)]
+    widths = [max(len(row[i]) for row in cells) for i in range(len(header))]
+    for row in cells:
+        print(
+            "  ".join(
+                c.rjust(w) if i else c.ljust(w)
+                for i, (c, w) in enumerate(zip(row, widths, strict=True))
+            )
+        )
+
+
+def _print_rows(rows: dict[str, str]) -> None:
+    width = max(map(len, rows))
+    for key, value in rows.items():
+        print(f"{key:<{width}}  {value}")
+
+
+# ---------------------------------------------------------------------- commands
+
+
+def _info(ctx: bootstrap.AppContext, _args: argparse.Namespace) -> None:
+    settings = ctx.settings
+    _print_rows(
+        {
+            "version": str(ctx.code_version),
+            "config file": str(settings.source_file) if settings.source_file else "(defaults)",
+            "data dir": str(settings.paths.data_dir),
+            "database": str(settings.paths.database_file),
+            "log dir": str(settings.paths.log_dir),
+            "schema revision": ctx.schema_revision() or "(none)",
+        }
+    )
+
+
+def _with_market_data(action: Callable[[MarketDataService, argparse.Namespace], None]) -> Handler:
+    def handler(ctx: bootstrap.AppContext, args: argparse.Namespace) -> None:
+        service = bootstrap.market_data_service(ctx)
+        try:
+            action(service, args)
+        finally:
+            service.close()
+
+    return handler
+
+
+def _mt5_status(service: MarketDataService, _args: argparse.Namespace) -> None:
+    status = service.terminal_status()
+    expected = server_utc_offset(datetime.now(UTC))
+    measured = status.measured_server_offset
+    if measured is None:
+        offset = f"expected {expected}; not measurable (market closed)"
+    else:
+        verdict = "OK" if measured == expected else "MISMATCH - check server time rule"
+        offset = f"measured {measured}, expected {expected}: {verdict}"
+    _print_rows(
+        {
+            "company": status.company,
+            "server": status.server,
+            "terminal build": str(status.terminal_build),
+            "account currency": status.account_currency,
+            "leverage": f"1:{status.leverage}",
+            "balance": f"{status.balance:.2f}",
+            "margin mode": status.margin_mode,
+            "algo trading": "enabled" if status.algo_trading_enabled else "disabled",
+            "server UTC offset": offset,
+        }
+    )
+
+
+def _data_update(service: MarketDataService, args: argparse.Namespace) -> None:
+    results = service.update(args.symbol)
+    _print_table(
+        ("symbol", "added", "revised", "terms changed", "first bar", "last bar"),
+        [
+            (
+                r.symbol,
+                r.added,
+                r.revised,
+                "yes" if r.spec_changed else "no",
+                _utc(r.first_bar),
+                _utc(r.last_bar),
+            )
+            for r in results
+        ],
+    )
+
+
+def _data_status(service: MarketDataService, args: argparse.Namespace) -> None:
+    _print_table(
+        ("symbol", "bars", "first bar", "last bar"),
+        [
+            (r.symbol, r.bars, _utc(r.first_bar), _utc(r.last_bar))
+            for r in service.status(args.symbol)
+        ],
+    )
+
+
+def _data_spread(service: MarketDataService, args: argparse.Namespace) -> None:
+    for profile in service.sample_spreads(args.symbol, args.days):
+        period = f"{_utc(profile.from_utc)} .. {_utc(profile.to_utc)}"
+        print(f"\n{profile.symbol}  ticks {period}  (spread in points)")
+        _print_table(
+            ("hour UTC", "ticks", "mean", "median", "p90", "p99", "max"),
+            [
+                (
+                    f"{h.hour_utc:02d}",
+                    h.ticks,
+                    h.mean_points,
+                    h.median_points,
+                    h.p90_points,
+                    h.p99_points,
+                    h.max_points,
+                )
+                for h in profile.hours
+            ],
+        )
+
+
+def _data_snapshot(service: MarketDataService, args: argparse.Namespace) -> None:
+    result = service.create_snapshot(args.symbol, args.start, args.end)
+    record = result.record
+    _print_rows(
+        {
+            "snapshot": f"#{record.id}" + ("" if result.created else " (already existed)"),
+            "content hash": record.content_hash,
+            "range": f"{_utc(record.from_utc)} .. {_utc(record.to_utc)}",
+            "bars": str(record.bars),
+            "location": record.location,
+        }
+    )
+    print()
+    _print_table(
+        (
+            "symbol",
+            "bars",
+            "missing",
+            "holiday",
+            "dup",
+            "bad OHLC",
+            "jumps",
+            "wkend gaps",
+            "gap max pip",
+            "gap p95 pip",
+            "score",
+        ),
+        [
+            (
+                r.symbol,
+                r.bars,
+                r.missing_bars,
+                r.holiday_bars,
+                r.duplicate_bars,
+                r.invalid_ohlc,
+                r.price_jumps,
+                r.weekend_gaps,
+                r.weekend_gap_max_pips,
+                r.weekend_gap_p95_pips,
+                f"{r.score:.4f}",
+            )
+            for r in result.reports
+        ],
+    )
+
+
+# ---------------------------------------------------------------------- parser
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -21,23 +203,47 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"settings file (TOML). Defaults to ${CONFIG_ENV_VAR}, else built-in defaults.",
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
-    commands.add_parser("info", help="show version, paths and database schema revision")
+    commands.add_parser(
+        "info", help="show version, paths and database schema revision"
+    ).set_defaults(handler=_info)
+
+    mt5 = commands.add_parser("mt5", help="MT5 terminal (read-only)")
+    mt5_cmds = mt5.add_subparsers(dest="mt5_command", required=True, metavar="COMMAND")
+    mt5_cmds.add_parser("status", help="account, terminal and server time check").set_defaults(
+        handler=_with_market_data(_mt5_status)
+    )
+
+    data = commands.add_parser("data", help="H1 market data")
+    data_cmds = data.add_subparsers(dest="data_command", required=True, metavar="COMMAND")
+    symbols = argparse.ArgumentParser(add_help=False)
+    symbols.add_argument(
+        "-s", "--symbol", action="append", help="symbol (repeatable); default: all configured"
+    )
+
+    data_cmds.add_parser(
+        "update", parents=[symbols], help="download closed H1 bars and symbol terms from MT5"
+    ).set_defaults(handler=_with_market_data(_data_update))
+    data_cmds.add_parser(
+        "status", parents=[symbols], help="stored bar range per symbol"
+    ).set_defaults(handler=_with_market_data(_data_status))
+
+    spread = data_cmds.add_parser(
+        "spread", parents=[symbols], help="spread by hour of day from recent MT5 ticks"
+    )
+    spread.add_argument("--days", type=int, help="days of ticks to sample (default from settings)")
+    spread.set_defaults(handler=_with_market_data(_data_spread))
+
+    snapshot = data_cmds.add_parser(
+        "snapshot",
+        parents=[symbols],
+        help="freeze stored bars into a hashed snapshot + quality report",
+    )
+    snapshot.add_argument("--from", dest="start", type=_day, help="first day (YYYY-MM-DD, UTC)")
+    snapshot.add_argument(
+        "--to", dest="end", type=_day, help="end day, exclusive (YYYY-MM-DD, UTC)"
+    )
+    snapshot.set_defaults(handler=_with_market_data(_data_snapshot))
     return parser
-
-
-def _info(ctx: bootstrap.AppContext) -> None:
-    settings = ctx.settings
-    rows = {
-        "version": str(ctx.code_version),
-        "config file": str(settings.source_file) if settings.source_file else "(defaults)",
-        "data dir": str(settings.paths.data_dir),
-        "database": str(settings.paths.database_file),
-        "log dir": str(settings.paths.log_dir),
-        "schema revision": ctx.schema_revision() or "(none)",
-    }
-    width = max(map(len, rows))
-    for key, value in rows.items():
-        print(f"{key:<{width}}  {value}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -48,8 +254,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     try:
-        if args.command == "info":
-            _info(ctx)
+        args.handler(ctx, args)
+    except (GatewayError, MarketDataError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     finally:
         ctx.close()
     return 0

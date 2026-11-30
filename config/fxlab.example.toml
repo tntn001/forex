@@ -14,3 +14,16 @@ level = "INFO"            # DEBUG, INFO, WARNING, ERROR, CRITICAL
 console = true
 file_max_bytes = 10485760
 file_backup_count = 10
+
+[mt5]
+# Read-only connection to the running terminal. Never put a login or password here.
+# terminal_path = 'C:\Program Files\MetaTrader 5 IC Markets Global\terminal64.exe'
+timeout_ms = 60000
+max_connect_attempts = 5    # retries with backoff 1, 2, 4, ... s (max 30 s)
+
+[data]
+symbols = ["EURUSD", "USDJPY", "AUDUSD", "GBPUSD"]
+history_start = 2000-01-01  # earlier than any broker history: take everything available
+close_delay_seconds = 60    # a bar counts as closed this long after its close
+overlap_hours = 24          # bars re-read on each update to catch broker corrections
+spread_sample_days = 20     # days of ticks for the spread-by-hour profile

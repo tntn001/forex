@@ -12,7 +12,10 @@ from fxlab.config import Settings, load_settings
 from fxlab.infra.code_version import CodeVersion, get_code_version
 from fxlab.infra.logs import configure_logging
 from fxlab.infra.storage.db import create_sqlite_engine
+from fxlab.infra.storage.market_repository import SqlMarketDataRepository
 from fxlab.infra.storage.migrate import current_revision, upgrade_to_head
+from fxlab.infra.storage.parquet import ParquetBarStore, ParquetSnapshotStore
+from fxlab.services.market_data import MarketDataService
 
 log = logging.getLogger(__name__)
 
@@ -50,3 +53,18 @@ def start(config_path: Path | None = None) -> AppContext:
         },
     )
     return AppContext(settings=settings, engine=engine, code_version=code_version)
+
+
+def market_data_service(ctx: AppContext) -> MarketDataService:
+    """Wire the market data use cases. MT5 is imported here, only when needed (Windows)."""
+    from fxlab.infra.mt5.gateway import Mt5Gateway  # noqa: PLC0415
+
+    root = ctx.settings.paths.market_data_dir
+    return MarketDataService(
+        gateway=Mt5Gateway(ctx.settings.mt5),
+        bars=ParquetBarStore(root),
+        snapshots=ParquetSnapshotStore(root),
+        repository=SqlMarketDataRepository(ctx.engine),
+        settings=ctx.settings.data,
+        code_version=str(ctx.code_version),
+    )

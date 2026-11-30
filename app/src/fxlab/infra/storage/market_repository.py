@@ -1,0 +1,112 @@
+"""SQLite implementation of MarketDataRepository."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, fields, replace
+from datetime import datetime
+
+from sqlalchemy import Engine, insert, select
+
+from fxlab.domain.symbols import SymbolSpec
+from fxlab.infra.storage.tables import (
+    data_quality_reports,
+    data_snapshots,
+    spread_profiles,
+    symbols,
+)
+from fxlab.marketdata.ports import SnapshotRecord
+from fxlab.marketdata.quality import QualityReport
+from fxlab.marketdata.spread import SpreadHourStats
+
+_SPEC_FIELDS = tuple(f.name for f in fields(SymbolSpec))
+
+
+class SqlMarketDataRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def latest_symbol_spec(self, symbol: str) -> SymbolSpec | None:
+        query = (
+            select(*(symbols.c[name] for name in _SPEC_FIELDS))
+            .where(symbols.c.symbol == symbol)
+            .order_by(symbols.c.valid_from.desc(), symbols.c.id.desc())
+            .limit(1)
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(query).mappings().first()
+        return SymbolSpec(**row) if row else None
+
+    def add_symbol_spec(self, spec: SymbolSpec, valid_from: datetime) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(insert(symbols).values(**asdict(spec), valid_from=valid_from))
+
+    def snapshot_by_hash(self, content_hash: str) -> SnapshotRecord | None:
+        query = select(data_snapshots).where(data_snapshots.c.content_hash == content_hash)
+        with self._engine.connect() as conn:
+            row = conn.execute(query).mappings().first()
+        if row is None:
+            return None
+        return SnapshotRecord(
+            id=row["id"],
+            content_hash=row["content_hash"],
+            symbols=tuple(row["symbols"]),
+            from_utc=row["from_utc"],
+            to_utc=row["to_utc"],
+            bars=row["bars"],
+            location=row["location"],
+            created_at=row["created_at"],
+            code_version=row["code_version"],
+        )
+
+    def add_snapshot(self, record: SnapshotRecord, reports: list[QualityReport]) -> SnapshotRecord:
+        values = asdict(record)
+        values.pop("id")
+        values["symbols"] = list(record.symbols)
+        with self._engine.begin() as conn:
+            snapshot_id = conn.execute(insert(data_snapshots).values(**values)).inserted_primary_key
+            assert snapshot_id is not None  # noqa: S101
+            conn.execute(
+                insert(data_quality_reports),
+                [
+                    {
+                        "snapshot_id": snapshot_id[0],
+                        "symbol": r.symbol,
+                        "bars": r.bars,
+                        "missing_bars": r.missing_bars,
+                        "holiday_bars": r.holiday_bars,
+                        "duplicate_bars": r.duplicate_bars,
+                        "invalid_ohlc": r.invalid_ohlc,
+                        "price_jumps": r.price_jumps,
+                        "weekend_gaps": r.weekend_gaps,
+                        "weekend_gap_max_pips": r.weekend_gap_max_pips,
+                        "weekend_gap_p95_pips": r.weekend_gap_p95_pips,
+                        "score": r.score,
+                        "details": r.details,
+                    }
+                    for r in reports
+                ],
+            )
+        return replace(record, id=int(snapshot_id[0]))
+
+    def add_spread_profile(
+        self,
+        symbol: str,
+        computed_at: datetime,
+        from_utc: datetime,
+        to_utc: datetime,
+        hours: list[SpreadHourStats],
+    ) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                insert(spread_profiles),
+                [
+                    {
+                        "symbol": symbol,
+                        "computed_at": computed_at,
+                        "from_utc": from_utc,
+                        "to_utc": to_utc,
+                        **asdict(h),
+                    }
+                    for h in hours
+                ],
+            )

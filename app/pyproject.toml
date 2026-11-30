@@ -6,9 +6,14 @@ readme = "README.md"
 requires-python = "==3.12.*"
 dependencies = [
     "alembic>=1.14",
+    "metatrader5>=5.0.5; sys_platform == 'win32'",
+    "numpy>=2.1",
+    "pandas>=2.2",
+    "pyarrow>=18",
     "pydantic>=2.9",
     "pyside6>=6.8",
     "sqlalchemy>=2.0.36",
+    "tzdata>=2024.2",  # IANA time zones for zoneinfo on Windows (server time <-> UTC)
 ]
 
 [project.scripts]
@@ -21,6 +26,7 @@ fxlab-ui = "fxlab.ui.app:main"
 dev = [
     "import-linter>=2.1",
     "mypy>=1.13",
+    "pandas-stubs>=2.2",
     "pre-commit>=4.0",
     "pytest>=8.3",
     "pytest-cov>=6.0",
@@ -49,7 +55,7 @@ select = ["E", "W", "F", "I", "B", "UP", "N", "SIM", "RUF", "PTH", "DTZ", "S", "
 ignore = ["PLR2004"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "PLR2004"]
+"tests/**" = ["S101", "PLR2004", "DTZ001"]  # naive datetimes model the server wall clock
 "src/fxlab/infra/storage/migrations/versions/*" = ["N999"]
 
 # ---------------------------------------------------------------- mypy
@@ -57,8 +63,12 @@ ignore = ["PLR2004"]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-mypy_path = "src"
+mypy_path = ["src", "tests"]
 files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["MetaTrader5", "pyarrow.*"]
+ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
@@ -97,6 +107,7 @@ source_modules = [
     "fxlab.registry",
     "fxlab.export",
     "fxlab.services",
+    "fxlab.marketdata",
 ]
 forbidden_modules = [
     "fxlab.ui",
@@ -110,6 +121,8 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "Only the MT5 gateway imports MetaTrader5"
 type = "forbidden"
+# bootstrap reaches it through the gateway, imported lazily; only direct imports are banned.
+allow_indirect_imports = true
 source_modules = [
     "fxlab.ui",
     "fxlab.cli",
