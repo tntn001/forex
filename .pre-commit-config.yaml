@@ -1,4 +1,5 @@
 # Install once: uv run --directory app pre-commit install
+# Same checks as check.ps1 (code is kept local, there is no CI server).
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
@@ -33,6 +34,12 @@ repos:
       - id: import-linter
         name: import-linter
         entry: uv run --directory app lint-imports
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: pytest
+        name: pytest
+        entry: uv run --directory app pytest -q
         language: system
         types: [python]
         pass_filenames: false

@@ -8,7 +8,7 @@ template Expert Advisor. Requirements: [docs/01_Technical_Requirements_MVP.md](d
 | `app/` | Python 3.12 desktop app and CLI (`fxlab`), managed with `uv` |
 | `config/` | Example settings file (`fxlab.example.toml`) |
 | `docs/` | Requirements and design documents |
-| `.github/workflows/` | CI: format, lint, type check, import rules, tests (Windows) |
+| `check.ps1` | Runs all checks (format, lint, type check, import rules, tests). Code is kept local, no CI server |
 
 `ea/` (MQL5 template EA) and `tools/` are added by the milestones that need them (M2, M4).
 
@@ -21,7 +21,7 @@ uv run fxlab info
 uv run fxlab-ui
 ```
 
-Optional git hooks: `uv run --directory app pre-commit install`.
+Before each commit run `./check.ps1`, or install the git hooks once: `uv run --directory app pre-commit install`.
 
 ## Safety
 
