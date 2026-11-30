@@ -201,3 +201,50 @@ holdout_access = Table(
     Column("params", JSON, nullable=False),
     Column("metrics", JSON),
 )
+
+strategy_versions = Table(
+    "strategy_versions",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("family", String(32), nullable=False),
+    Column("symbol", String(32), nullable=False),
+    Column("semver", String(16), nullable=False),
+    Column("params", JSON, nullable=False),
+    Column("config_hash", String(64), nullable=False, unique=True),
+    Column("snapshot_id", Integer, ForeignKey("data_snapshots.id"), nullable=False),
+    Column("study_id", Integer, ForeignKey("studies.id"), nullable=False),
+    Column("code_version", String(64), nullable=False),
+    Column("ea_min_version", String(16), nullable=False),
+    Column("state", String(16), nullable=False),  # the only column that changes (FR-70)
+    Column("created_at", UtcDateTime, nullable=False),
+    UniqueConstraint("family", "symbol", "semver"),
+)
+
+gate_results = Table(
+    "gate_results",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("version_id", Integer, ForeignKey("strategy_versions.id"), nullable=False),
+    Column("gate", String(8), nullable=False),
+    Column("passed", Boolean, nullable=False),
+    Column("checks", JSON, nullable=False),
+    Column("thresholds", JSON, nullable=False),
+    Column("details", JSON, nullable=False),
+    Column("evaluated_at", UtcDateTime, nullable=False),
+    Column("actor", String(64), nullable=False),
+    Column("override_reason", String),  # set when a person accepted a failed result
+    Index("ix_gate_results_version_id_gate", "version_id", "gate"),
+)
+
+audit_log = Table(
+    "audit_log",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("at", UtcDateTime, nullable=False),
+    Column("actor", String(64), nullable=False),
+    Column("channel", String(8), nullable=False),
+    Column("action", String(32), nullable=False),
+    Column("version_id", Integer, ForeignKey("strategy_versions.id")),
+    Column("reason", String),
+    Column("details", JSON, nullable=False),
+)

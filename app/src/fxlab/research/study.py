@@ -62,6 +62,7 @@ class StudyOutcome:
     final_params: dict[str, float] | None  # best on the final IS window: the candidate
     final_score: float
     dd_limit_hit_at: pd.Timestamp | None  # joined OOS equity first at the RK-03 limit
+    oos_net_profit_2x_costs: float  # joined OOS with spread and slippage doubled (5.6)
 
     @property
     def profitable_oos_share(self) -> float:
@@ -78,21 +79,23 @@ class StudyOutcome:
         return self.oos_metrics.expectancy_r / is_mean
 
 
-def _run(
+def _run(  # noqa: PLR0913 - one backtest of the study
     bars: pd.DataFrame,
     signals: pd.DataFrame,
     period: TimeRange,
     task: EvaluationTask,
     *,
     out_of_sample: bool = False,
+    cost_factor: float = 1.0,
 ) -> BacktestResult:
     rows = bar_slice(bars, period)
     config = replace(task.config, max_drawdown=1.0) if out_of_sample else task.config
+    costs = task.costs if cost_factor == 1.0 else task.costs.stressed(cost_factor)
     return run_backtest(
         bars.iloc[rows].reset_index(drop=True),
         signals.iloc[rows].reset_index(drop=True),
         task.spec,
-        task.costs,
+        costs,
         config,
     )
 
@@ -160,7 +163,9 @@ def run_study(  # noqa: PLR0913 - the study inputs and its run controls
         )
 
     oos_span = TimeRange(split.windows[0].out_of_sample.start, split.holdout.start)
-    oos_result = _run(visible, pd.DataFrame(joined), oos_span, task, out_of_sample=True)
+    oos_signals = pd.DataFrame(joined)
+    oos_result = _run(visible, oos_signals, oos_span, task, out_of_sample=True)
+    stressed = _run(visible, oos_signals, oos_span, task, out_of_sample=True, cost_factor=2.0)
     final = _choice(trials, len(split.windows))
     return StudyOutcome(
         split=split,
@@ -171,6 +176,7 @@ def run_study(  # noqa: PLR0913 - the study inputs and its run controls
         final_params=final.params if final else None,
         final_score=final.ranges[len(split.windows)].score if final else -math.inf,
         dd_limit_hit_at=drawdown_limit_hit(oos_result.equity, task.config.max_drawdown),
+        oos_net_profit_2x_costs=float(stressed.trades["net_pnl"].sum()),
     )
 
 

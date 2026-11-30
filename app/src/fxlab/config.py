@@ -63,6 +63,10 @@ class PathsSettings(_Section):
     def research_dir(self) -> Path:
         return self.data_dir / "research"
 
+    @property
+    def export_dir(self) -> Path:
+        return self.data_dir / "exports"
+
 
 class LoggingSettings(_Section):
     level: LogLevel = "INFO"

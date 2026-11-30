@@ -282,6 +282,7 @@ class ResearchService:
                 "profitable_oos_share": outcome.profitable_oos_share,
                 "oos_is_efficiency": _clean(outcome.oos_is_efficiency),
                 "usable_from": outcome.split.usable_start.isoformat(),
+                "oos_net_profit_2x_costs": outcome.oos_net_profit_2x_costs,
                 "dd_limit_hit_at": (
                     outcome.dd_limit_hit_at.isoformat() if outcome.dd_limit_hit_at else None
                 ),

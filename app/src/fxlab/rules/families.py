@@ -27,7 +27,7 @@ class StrategyFamily:
     prepare: Callable[[pd.DataFrame], object]  # shared indicator cache for these bars
 
 
-def _trend_params(values: ParamValues) -> TrendParams:
+def trend_params(values: ParamValues) -> TrendParams:
     defaults = TrendParams()
     return TrendParams(
         fast=int(values.get("fast", defaults.fast)),
@@ -41,17 +41,17 @@ def _trend_params(values: ParamValues) -> TrendParams:
 
 
 def _trend_validate(values: ParamValues) -> None:
-    _trend_params(values)
+    trend_params(values)
 
 
 def _trend_signals(bars: pd.DataFrame, values: ParamValues, cache: object | None) -> pd.DataFrame:
     indicators = cache if isinstance(cache, TrendIndicators) else None
-    return trend_signals(bars, _trend_params(values), indicators=indicators)
+    return trend_signals(bars, trend_params(values), indicators=indicators)
 
 
 def _trend_warmup() -> int:
     longest = {k: max(v) for k, v in TREND_SPACE.items()}
-    return _trend_params(longest | {"fast": min(TREND_SPACE["fast"])}).warmup
+    return trend_params(longest | {"fast": min(TREND_SPACE["fast"])}).warmup
 
 
 TREND = StrategyFamily(

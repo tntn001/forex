@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from sqlalchemy import Engine
@@ -16,12 +17,16 @@ from fxlab.infra.storage.db import create_sqlite_engine
 from fxlab.infra.storage.market_repository import SqlMarketDataRepository
 from fxlab.infra.storage.migrate import current_revision, upgrade_to_head
 from fxlab.infra.storage.parquet import ParquetBarStore, ParquetSnapshotStore
+from fxlab.infra.storage.registry_repository import SqlRegistryRepository
 from fxlab.infra.storage.research_repository import ParquetResearchArtifacts, SqlResearchRepository
+from fxlab.registry.versions import StrategyVersion
+from fxlab.rules.families import trend_params
 from fxlab.services.indicator_parity import IndicatorParityService
 from fxlab.services.market_data import MarketDataService
+from fxlab.services.registry import RegistryService
 from fxlab.services.research import ResearchService
 from fxlab.services.screening import ScreeningService
-from fxlab.services.strategy_parity import StrategyParityService
+from fxlab.services.strategy_parity import StrategyParityResult, StrategyParityService
 
 log = logging.getLogger(__name__)
 
@@ -119,4 +124,24 @@ def screening_service(ctx: AppContext) -> ScreeningService:
         store=SqlResearchRepository(ctx.engine),
         code_version=str(ctx.code_version),
         config=ctx.settings.screening.to_config(),
+    )
+
+
+def registry_service(ctx: AppContext) -> RegistryService:
+    """G-4 launches the MT5 Strategy Tester only when asked (see strategy_parity_service)."""
+
+    def parity(
+        version: StrategyVersion, start: date, end: date, launch: bool
+    ) -> StrategyParityResult:
+        service = strategy_parity_service(ctx, launch=launch)
+        params = trend_params(version.params)
+        return service.run(version.symbol, start, end, launch=launch, params=params)
+
+    return RegistryService(
+        store=SqlRegistryRepository(ctx.engine),
+        studies=SqlResearchRepository(ctx.engine),
+        artifacts=ParquetResearchArtifacts(ctx.settings.paths.research_dir),
+        snapshots=SqlMarketDataRepository(ctx.engine),
+        code_version=str(ctx.code_version),
+        parity=parity,
     )

@@ -15,6 +15,11 @@ Requirements: `docs/01_Technical_Requirements_MVP.md` (source of truth; mileston
 - Research (M5): `uv run fxlab screen` (pair ranking), `uv run fxlab research run -s EURUSD`
   (full grid walk-forward on the newest snapshot; `--random N` for a sample), `research show ID`,
   `research holdout ID --confirm` (runs ONCE per candidate, FR-44; never run it just to test).
+- Registry (M6): `uv run fxlab version create --study ID`, `version list|show|audit`,
+  `version gate ID G1|G2|G3|G4` (G4 launches the tester like `parity strategy`; `--no-run`,
+  `--from/--to`), `version accept ID G4 --reason ...`, `version promote|suspend|retire`,
+  `version export ID --mode tester|demo|live [--account N] [--deploy]`. Approved and Live are
+  UI-only (FR-72); the audit log is append-only (SQLite triggers).
 - Backtest golden (M3): `tests/golden/expected/*.json` changes only after review; accept with
   `$env:FXLAB_UPDATE_GOLDEN = "1"; uv run pytest tests/golden`.
 - New migration: `uv run alembic revision -m "..."` (files in `src/fxlab/infra/storage/migrations/versions`)

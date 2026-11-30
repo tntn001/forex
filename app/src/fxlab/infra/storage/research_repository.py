@@ -25,14 +25,14 @@ from fxlab.screening.ranking import PairScreen
 from fxlab.services.research import NewStudy, StoredStudy, StudyStatus
 
 
-def _json_safe(value: Any) -> Any:
+def json_safe(value: Any) -> Any:
     """NaN and infinities become None: JSON has no such numbers."""
     if isinstance(value, float) and not math.isfinite(value):
         return None
     if isinstance(value, dict):
-        return {k: _json_safe(v) for k, v in value.items()}
+        return {k: json_safe(v) for k, v in value.items()}
     if isinstance(value, list | tuple):
-        return [_json_safe(v) for v in value]
+        return [json_safe(v) for v in value]
     return value
 
 
@@ -49,9 +49,9 @@ class SqlResearchRepository:
             "snapshot_id": study.snapshot_id,
             "symbol": study.symbol,
             "strategy_family": study.strategy_family,
-            "wf_config": _json_safe(study.wf_config),
-            "search": _json_safe(study.search),
-            "backtest_config": _json_safe(study.backtest_config),
+            "wf_config": json_safe(study.wf_config),
+            "search": json_safe(study.search),
+            "backtest_config": json_safe(study.backtest_config),
             "code_version": study.code_version,
         }
         with self._engine.begin() as conn:
@@ -84,14 +84,14 @@ class SqlResearchRepository:
                     holdout_to=holdout.end.to_pydatetime(),
                     final_params=final_params,
                     final_score=final_score,
-                    oos_metrics=_json_safe(oos_metrics),
-                    summary=_json_safe(summary),
+                    oos_metrics=json_safe(oos_metrics),
+                    summary=json_safe(summary),
                 )
             )
             if windows:
                 conn.execute(
                     insert(wf_windows),
-                    [{"study_id": study_id, **_json_safe(w)} for w in windows],
+                    [{"study_id": study_id, **json_safe(w)} for w in windows],
                 )
 
     def end_study(
@@ -140,12 +140,21 @@ class SqlResearchRepository:
             return earlier
         return None
 
+    def holdout_metrics(self, candidate_hash: str) -> tuple[bool, dict[str, Any] | None]:
+        """(whether the holdout was accessed, its metrics if the run finished)."""
+        query = select(holdout_access.c.metrics).where(
+            holdout_access.c.candidate_hash == candidate_hash
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(query).first()
+        return (False, None) if row is None else (True, row[0])
+
     def set_holdout_metrics(self, candidate_hash: str, metrics: dict[str, Any]) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 update(holdout_access)
                 .where(holdout_access.c.candidate_hash == candidate_hash)
-                .values(metrics=_json_safe(metrics))
+                .values(metrics=json_safe(metrics))
             )
 
     # ------------------------------------------------------------------ pair screening
@@ -167,7 +176,7 @@ class SqlResearchRepository:
                     snapshot_id=snapshot_id,
                     window_from=window[0],
                     window_to=window[1],
-                    config=_json_safe(config),
+                    config=json_safe(config),
                     code_version=code_version,
                 )
             ).inserted_primary_key
@@ -183,8 +192,8 @@ class SqlResearchRepository:
                             "score": p.score,
                             "passed": p.passed,
                             "rejections": list(p.rejections),
-                            "components": _json_safe(p.components),
-                            "metrics": _json_safe(p.metrics.as_dict()),
+                            "components": json_safe(p.components),
+                            "metrics": json_safe(p.metrics.as_dict()),
                         }
                         for p in pairs
                     ],
@@ -202,3 +211,7 @@ class ParquetResearchArtifacts:
         path = self._root / f"study_{study_id}" / f"{name}.parquet"
         write_parquet(frame, path)
         return str(path)
+
+    def read(self, study_id: int, name: str) -> pd.DataFrame | None:
+        path = self._root / f"study_{study_id}" / f"{name}.parquet"
+        return pd.read_parquet(path) if path.is_file() else None

@@ -11,16 +11,20 @@ from pathlib import Path
 import fxlab
 from fxlab import bootstrap
 from fxlab.backtest.parity import MAX_PNL_DIFF, MIN_MATCH
+from fxlab.cli import registry as registry_cli
 from fxlab.cli import research as research_cli
 from fxlab.config import CONFIG_ENV_VAR, ConfigError
 from fxlab.domain.server_time import server_utc_offset
+from fxlab.export.package import ExportError
 from fxlab.indicators.parity import TOLERANCE
 from fxlab.marketdata.ports import GatewayError
+from fxlab.registry.lifecycle import TransitionError
 from fxlab.research.optimize import ResearchCancelled
 from fxlab.research.walkforward import WalkForwardError
 from fxlab.services.indicator_parity import ParityError
 from fxlab.services.market_data import MarketDataError, MarketDataService
 from fxlab.services.market_terms import ResearchInputError
+from fxlab.services.registry import RegistryError
 from fxlab.services.research import ResearchError
 from fxlab.services.strategy_parity import StrategyParityError
 
@@ -359,6 +363,7 @@ def _build_parser() -> argparse.ArgumentParser:
     strategy.set_defaults(handler=_parity_strategy)
 
     research_cli.add_commands(commands, _print_table, _print_rows)
+    registry_cli.add_commands(commands, _print_table, _print_rows)
     return parser
 
 
@@ -379,6 +384,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         ResearchError,
         ResearchInputError,
         WalkForwardError,
+        RegistryError,
+        TransitionError,
+        ExportError,
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
