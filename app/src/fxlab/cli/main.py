@@ -11,12 +11,17 @@ from pathlib import Path
 import fxlab
 from fxlab import bootstrap
 from fxlab.backtest.parity import MAX_PNL_DIFF, MIN_MATCH
+from fxlab.cli import research as research_cli
 from fxlab.config import CONFIG_ENV_VAR, ConfigError
 from fxlab.domain.server_time import server_utc_offset
 from fxlab.indicators.parity import TOLERANCE
 from fxlab.marketdata.ports import GatewayError
+from fxlab.research.optimize import ResearchCancelled
+from fxlab.research.walkforward import WalkForwardError
 from fxlab.services.indicator_parity import ParityError
 from fxlab.services.market_data import MarketDataError, MarketDataService
+from fxlab.services.market_terms import ResearchInputError
+from fxlab.services.research import ResearchError
 from fxlab.services.strategy_parity import StrategyParityError
 
 # A handler returns the process exit code.
@@ -352,6 +357,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="compare the existing EA export instead of launching the tester",
     )
     strategy.set_defaults(handler=_parity_strategy)
+
+    research_cli.add_commands(commands, _print_table, _print_rows)
     return parser
 
 
@@ -364,9 +371,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         code: int = args.handler(ctx, args)
-    except (GatewayError, MarketDataError, ParityError, StrategyParityError) as exc:
+    except (
+        GatewayError,
+        MarketDataError,
+        ParityError,
+        StrategyParityError,
+        ResearchError,
+        ResearchInputError,
+        WalkForwardError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    except (KeyboardInterrupt, ResearchCancelled):
+        print("cancelled", file=sys.stderr)
+        return 130
     finally:
         ctx.close()
     return code

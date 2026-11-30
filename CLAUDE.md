@@ -12,6 +12,9 @@ Requirements: `docs/01_Technical_Requirements_MVP.md` (source of truth; mileston
   closes MT5, then `uv run fxlab parity strategy -s EURUSD --from YYYY-MM-DD --to YYYY-MM-DD`
   (launches the Strategy Tester, which shuts MT5 down when done; `--no-run` reuses the last export).
   FxLabSpikeEA must refuse to start outside the Strategy Tester.
+- Research (M5): `uv run fxlab screen` (pair ranking), `uv run fxlab research run -s EURUSD`
+  (full grid walk-forward on the newest snapshot; `--random N` for a sample), `research show ID`,
+  `research holdout ID --confirm` (runs ONCE per candidate, FR-44; never run it just to test).
 - Backtest golden (M3): `tests/golden/expected/*.json` changes only after review; accept with
   `$env:FXLAB_UPDATE_GOLDEN = "1"; uv run pytest tests/golden`.
 - New migration: `uv run alembic revision -m "..."` (files in `src/fxlab/infra/storage/migrations/versions`)

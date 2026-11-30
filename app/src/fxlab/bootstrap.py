@@ -16,8 +16,11 @@ from fxlab.infra.storage.db import create_sqlite_engine
 from fxlab.infra.storage.market_repository import SqlMarketDataRepository
 from fxlab.infra.storage.migrate import current_revision, upgrade_to_head
 from fxlab.infra.storage.parquet import ParquetBarStore, ParquetSnapshotStore
+from fxlab.infra.storage.research_repository import ParquetResearchArtifacts, SqlResearchRepository
 from fxlab.services.indicator_parity import IndicatorParityService
 from fxlab.services.market_data import MarketDataService
+from fxlab.services.research import ResearchService
+from fxlab.services.screening import ScreeningService
 from fxlab.services.strategy_parity import StrategyParityService
 
 log = logging.getLogger(__name__)
@@ -95,4 +98,25 @@ def strategy_parity_service(ctx: AppContext, *, launch: bool) -> StrategyParityS
         repository=SqlMarketDataRepository(ctx.engine),
         exports=StrategyExportReader(mt5.common_files_dir),
         tester=tester,
+    )
+
+
+def research_service(ctx: AppContext) -> ResearchService:
+    root = ctx.settings.paths
+    return ResearchService(
+        catalog=SqlMarketDataRepository(ctx.engine),
+        bars=ParquetSnapshotStore(root.market_data_dir),
+        store=SqlResearchRepository(ctx.engine),
+        artifacts=ParquetResearchArtifacts(root.research_dir),
+        code_version=str(ctx.code_version),
+    )
+
+
+def screening_service(ctx: AppContext) -> ScreeningService:
+    return ScreeningService(
+        catalog=SqlMarketDataRepository(ctx.engine),
+        bars=ParquetSnapshotStore(ctx.settings.paths.market_data_dir),
+        store=SqlResearchRepository(ctx.engine),
+        code_version=str(ctx.code_version),
+        config=ctx.settings.screening.to_config(),
     )

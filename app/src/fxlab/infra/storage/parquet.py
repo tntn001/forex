@@ -22,7 +22,7 @@ from fxlab.marketdata.bars import TIME, MergeStats, empty_bars, merge_bars, norm
 _COMPRESSION: Final = "zstd"
 
 
-def _write_parquet(frame: pd.DataFrame, path: Path) -> None:
+def write_parquet(frame: pd.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
@@ -81,7 +81,7 @@ class ParquetBarStore:
             existing = _read_parquet(path) if path.exists() else empty_bars()
             merged, stats = merge_bars(existing, part.reset_index(drop=True))
             if stats.added or stats.revised:
-                _write_parquet(merged, path)
+                write_parquet(merged, path)
             added += stats.added
             revised += stats.revised
         return MergeStats(added=added, revised=revised)
@@ -98,7 +98,7 @@ class ParquetSnapshotStore:
         tmp = self._root / f".{key}.{uuid.uuid4().hex}.tmp"
         try:
             for symbol, frame in frames.items():
-                _write_parquet(frame, tmp / f"{symbol}.parquet")
+                write_parquet(frame, tmp / f"{symbol}.parquet")
             tmp.rename(final)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

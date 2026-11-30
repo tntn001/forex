@@ -12,14 +12,25 @@ Must stay identical to ea/Experts/FxLab/FxLabSpikeEA.mq5.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 
 import numpy as np
 import pandas as pd
 
-from fxlab.indicators.library import adx, atr, ema
+from fxlab.indicators.library import FloatArray, adx, atr, ema
 from fxlab.marketdata.bars import TIME
+
+# FR-22: the optimisation space, as values per parameter (domain and step made explicit).
+# Indicator periods for ADX and ATR stay at the EA's defaults.
+TREND_SPACE: Mapping[str, tuple[float, ...]] = {
+    "fast": (8, 13, 21, 34),
+    "slow": (55, 89, 144, 200),
+    "adx_min": (15.0, 20.0, 25.0, 30.0),
+    "sl_atr": (1.0, 1.5, 2.0, 2.5),
+    "tp_atr": (1.5, 2.0, 3.0, 4.0),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,21 +57,52 @@ class TrendParams:
         return 5 * max(self.slow, self.adx_period, self.atr_period)
 
 
+@dataclass(slots=True)
+class TrendIndicators:
+    """Indicator values on one bar series, computed once per period and reused.
+
+    An optimisation evaluates many parameter sets on the same bars; only the cheap
+    cross and filter logic then runs per set.
+    """
+
+    bars: pd.DataFrame
+    _cache: dict[tuple[str, int], FloatArray] = field(default_factory=dict)
+
+    def get(self, name: str, period: int) -> FloatArray:
+        key = (name, period)
+        if key not in self._cache:
+            high = self.bars["high"].to_numpy(dtype=np.float64)
+            low = self.bars["low"].to_numpy(dtype=np.float64)
+            close = self.bars["close"].to_numpy(dtype=np.float64)
+            if name == "ema":
+                self._cache[key] = ema(close, period)
+            elif name == "adx":
+                self._cache[key] = adx(high, low, close, period)[0]
+            else:
+                self._cache[key] = atr(high, low, close, period)
+        return self._cache[key]
+
+
 def trend_signals(
-    bars: pd.DataFrame, params: TrendParams, start: datetime | None = None
+    bars: pd.DataFrame,
+    params: TrendParams,
+    start: datetime | None = None,
+    *,
+    indicators: TrendIndicators | None = None,
 ) -> pd.DataFrame:
-    """Signal frame for the backtest engine; no signal before ``start`` or the warm-up."""
-    high = bars["high"].to_numpy(dtype=np.float64)
-    low = bars["low"].to_numpy(dtype=np.float64)
-    close = bars["close"].to_numpy(dtype=np.float64)
-    above = ema(close, params.fast) > ema(close, params.slow)
+    """Signal frame for the backtest engine; no signal before ``start`` or the warm-up.
+
+    ``indicators`` must have been built on these same ``bars``.
+    """
+    ind = indicators if indicators is not None else TrendIndicators(bars)
+    above = ind.get("ema", params.fast) > ind.get("ema", params.slow)
     cross = np.zeros(len(bars), dtype=np.int8)
     cross[1:] = np.where(above[1:] & ~above[:-1], 1, 0) - np.where(~above[1:] & above[:-1], 1, 0)
     cross[: params.warmup] = 0
     if start is not None:
         cross[(bars[TIME] < pd.Timestamp(start)).to_numpy()] = 0
-    strength = adx(high, low, close, params.adx_period)[0]
-    volatility = atr(high, low, close, params.atr_period)
+    strength = ind.get("adx", params.adx_period)
+    volatility = ind.get("atr", params.atr_period)
     direction = np.where(strength >= params.adx_min, cross, 0).astype(np.int8)
     active = direction != 0
     return pd.DataFrame(

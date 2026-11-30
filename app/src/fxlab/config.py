@@ -19,6 +19,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from fxlab.screening.ranking import ScreeningConfig
+
+_SCREENING = ScreeningConfig()
+
 CONFIG_ENV_VAR = "FXLAB_CONFIG"
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -54,6 +58,10 @@ class PathsSettings(_Section):
     @property
     def market_data_dir(self) -> Path:
         return self.data_dir / "market"
+
+    @property
+    def research_dir(self) -> Path:
+        return self.data_dir / "research"
 
 
 class LoggingSettings(_Section):
@@ -92,11 +100,27 @@ class DataSettings(_Section):
     spread_sample_days: int = Field(default=20, ge=1)
 
 
+class ScreeningSettings(_Section):
+    """Pair screening (section 5.2); the defaults are proposals until the owner sets them."""
+
+    window_years: float = Field(default=_SCREENING.window_years, gt=0)
+    min_quality_score: float = Field(default=_SCREENING.min_quality_score, ge=0, le=1)
+    max_cost_ratio: float = Field(default=_SCREENING.max_cost_ratio, gt=0)
+    min_feasible_signal_share: float = Field(
+        default=_SCREENING.min_feasible_signal_share, ge=0, le=1
+    )
+    weights: dict[str, float] = Field(default_factory=lambda: dict(_SCREENING.weights))
+
+    def to_config(self) -> ScreeningConfig:
+        return ScreeningConfig(**self.model_dump())
+
+
 class Settings(_Section):
     paths: PathsSettings = Field(default_factory=PathsSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     mt5: Mt5Settings = Field(default_factory=Mt5Settings)
     data: DataSettings = Field(default_factory=DataSettings)
+    screening: ScreeningSettings = Field(default_factory=ScreeningSettings)
     source_file: Path | None = Field(default=None, exclude=True)
 
 

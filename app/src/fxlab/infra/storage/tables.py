@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     Column,
     DateTime,
     Dialect,
@@ -119,4 +120,84 @@ spread_profiles = Table(
     Column("p99_points", Float, nullable=False),
     Column("max_points", Integer, nullable=False),
     Index("ix_spread_profiles_symbol_computed_at", "symbol", "computed_at"),
+)
+
+pair_screenings = Table(
+    "pair_screenings",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("run_at", UtcDateTime, nullable=False),
+    Column("snapshot_id", Integer, ForeignKey("data_snapshots.id"), nullable=False),
+    Column("window_from", UtcDateTime, nullable=False),
+    Column("window_to", UtcDateTime, nullable=False),
+    Column("config", JSON, nullable=False),
+    Column("code_version", String(64), nullable=False),
+)
+
+pair_screening_results = Table(
+    "pair_screening_results",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("screening_id", Integer, ForeignKey("pair_screenings.id"), nullable=False),
+    Column("symbol", String(32), nullable=False),
+    Column("rank", Integer, nullable=False),
+    Column("score", Float, nullable=False),
+    Column("passed", Boolean, nullable=False),
+    Column("rejections", JSON, nullable=False),
+    Column("components", JSON, nullable=False),
+    Column("metrics", JSON, nullable=False),
+    UniqueConstraint("screening_id", "symbol"),
+)
+
+studies = Table(
+    "studies",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("finished_at", UtcDateTime),
+    Column("status", String(16), nullable=False),  # running, completed, cancelled, failed
+    Column("snapshot_id", Integer, ForeignKey("data_snapshots.id"), nullable=False),
+    Column("symbol", String(32), nullable=False),
+    Column("strategy_family", String(32), nullable=False),
+    Column("wf_config", JSON, nullable=False),
+    Column("search", JSON, nullable=False),
+    Column("backtest_config", JSON, nullable=False),
+    Column("n_trials", Integer),
+    Column("code_version", String(64), nullable=False),
+    Column("holdout_from", UtcDateTime),
+    Column("holdout_to", UtcDateTime),
+    Column("final_params", JSON),
+    Column("final_score", Float),
+    Column("oos_metrics", JSON),
+    Column("summary", JSON),
+    Column("error", String),
+)
+
+wf_windows = Table(
+    "wf_windows",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("study_id", Integer, ForeignKey("studies.id"), nullable=False),
+    Column("idx", Integer, nullable=False),
+    Column("is_from", UtcDateTime, nullable=False),
+    Column("is_to", UtcDateTime, nullable=False),
+    Column("oos_from", UtcDateTime, nullable=False),
+    Column("oos_to", UtcDateTime, nullable=False),
+    Column("best_params", JSON),
+    Column("is_score", Float),
+    Column("is_metrics", JSON),
+    Column("oos_metrics", JSON, nullable=False),
+    UniqueConstraint("study_id", "idx"),
+)
+
+holdout_access = Table(
+    "holdout_access",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    # FR-44: one holdout run per candidate (family, symbol, parameters, snapshot)
+    Column("candidate_hash", String(64), nullable=False, unique=True),
+    Column("study_id", Integer, ForeignKey("studies.id"), nullable=False),
+    Column("accessed_at", UtcDateTime, nullable=False),
+    Column("params", JSON, nullable=False),
+    Column("metrics", JSON),
 )

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, fields, replace
 from datetime import datetime
 
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import ColumnElement, Engine, insert, select
 
 from fxlab.domain.symbols import SymbolSpec
 from fxlab.infra.storage.tables import (
@@ -41,7 +41,26 @@ class SqlMarketDataRepository:
             conn.execute(insert(symbols).values(**asdict(spec), valid_from=valid_from))
 
     def snapshot_by_hash(self, content_hash: str) -> SnapshotRecord | None:
-        query = select(data_snapshots).where(data_snapshots.c.content_hash == content_hash)
+        return self._snapshot(data_snapshots.c.content_hash == content_hash)
+
+    def snapshot_by_id(self, snapshot_id: int) -> SnapshotRecord | None:
+        return self._snapshot(data_snapshots.c.id == snapshot_id)
+
+    def find_snapshot(self, hash_prefix: str | None) -> SnapshotRecord | None:
+        """The newest snapshot, or the one whose content hash starts with ``hash_prefix``."""
+        if hash_prefix is None:
+            return self._snapshot(None)
+        query = select(data_snapshots.c.content_hash).where(
+            data_snapshots.c.content_hash.startswith(hash_prefix, autoescape=True)
+        )
+        with self._engine.connect() as conn:
+            hashes = conn.execute(query.limit(2)).scalars().all()
+        return self.snapshot_by_hash(hashes[0]) if len(hashes) == 1 else None
+
+    def _snapshot(self, condition: ColumnElement[bool] | None) -> SnapshotRecord | None:
+        query = select(data_snapshots).order_by(data_snapshots.c.id.desc()).limit(1)
+        if condition is not None:
+            query = query.where(condition)
         with self._engine.connect() as conn:
             row = conn.execute(query).mappings().first()
         if row is None:
