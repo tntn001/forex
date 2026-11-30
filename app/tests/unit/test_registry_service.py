@@ -90,7 +90,7 @@ def _pass(context: bootstrap.AppContext, version_id: int, *gates: Gate) -> None:
         )
 
 
-def test_version_runs_the_gates_and_the_lifecycle(ctx: bootstrap.AppContext) -> None:  # noqa: F811
+def test_version_runs_the_gates_and_the_lifecycle(ctx: bootstrap.AppContext) -> None:  # noqa: F811, PLR0915
     study = research_service(ctx).run_study("EURUSD", walk_forward=SHORT, search=SEARCH)
     calls: list[tuple[date, date, bool]] = []
     registry = _registry(ctx, parity=_parity(exit_match=90), calls=calls)
@@ -115,7 +115,11 @@ def test_version_runs_the_gates_and_the_lifecycle(ctx: bootstrap.AppContext) -> 
     assert not g4.passed
     [(start, end, launch)] = calls
     assert launch
-    assert end - start > timedelta(days=100)  # the study's holdout, in server dates
+    study_row = SqlResearchRepository(ctx.engine).study(study.study_id)
+    assert study_row is not None
+    assert study_row.holdout_from is not None
+    assert start < end <= study_row.holdout_from.date() + timedelta(days=1)  # never the holdout
+    assert (end - start).days in (730, 731)
     with pytest.raises(RegistryError, match="cannot be overridden"):
         registry.accept_failed_gate(v.id, Gate.G2, reason="x", **CLI)
     registry.accept_failed_gate(v.id, Gate.G4, reason="L-1/L-2 accepted", **CLI)

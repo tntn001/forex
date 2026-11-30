@@ -248,7 +248,10 @@ def add_commands(commands: Any, print_table: PrintTable, print_rows: PrintRows) 
         "--no-run", action="store_true", help="G4: compare the last EA export, no tester run"
     )
     gate.add_argument(
-        "--from", dest="start", type=date.fromisoformat, help="G4 first day (server time)"
+        "--from",
+        dest="start",
+        type=date.fromisoformat,
+        help="G4 first day (server time; default: 2 years before the holdout)",
     )
     gate.add_argument(
         "--to", dest="end", type=date.fromisoformat, help="G4 end day, exclusive (server time)"

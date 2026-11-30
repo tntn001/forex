@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -59,6 +59,7 @@ from fxlab.services.strategy_parity import StrategyParityResult, ea_inputs
 log = logging.getLogger(__name__)
 
 MC_SEED = 0  # fixed: the same study gives the same G-2 result (NFR-02)
+PARITY_YEARS = 2  # default G-4 period length, ending where the holdout starts
 OVERRIDABLE = frozenset({Gate.G4})  # owner decision 2026-11-30: accepted tester limitations
 
 
@@ -343,21 +344,23 @@ class RegistryService:
         result = gate_holdout(metrics, self._thresholds)
         return GateResult(result.gate, result.checks, {"candidate_hash": key})
 
-    def holdout_period(self, version: StrategyVersion) -> tuple[date, date]:
-        """The study's holdout as server dates [start, end): the default G-4 period."""
+    def parity_period(self, version: StrategyVersion) -> tuple[date, date]:
+        """Default G-4 period as server dates [start, end): the PARITY_YEARS before the holdout.
+
+        Owner decision 2026-11-30: G-4 never runs on the holdout, so its PnL stays unseen.
+        """
         study = self._study(version.study_id)
-        if study.holdout_from is None or study.holdout_to is None:
+        if study.holdout_from is None:
             raise RegistryError(f"study {study.id} has no holdout period")
-        start = utc_to_server(study.holdout_from).date()
-        end = utc_to_server(study.holdout_to).date() + timedelta(days=1)
-        return start, end
+        end = utc_to_server(study.holdout_from).date()
+        return end.replace(year=end.year - PARITY_YEARS), end
 
     def _parity_gate(
         self, version: StrategyVersion, *, launch: bool, period: tuple[date, date] | None
     ) -> GateResult:
         if self._parity is None:
             raise RegistryError("the MT5 Strategy Tester is not configured")
-        start, end = period or self.holdout_period(version)
+        start, end = period or self.parity_period(version)
         report = self._parity(version, start, end, launch).report
         result = gate_parity(
             entry_match=report.entry_match,
