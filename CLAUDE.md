@@ -5,10 +5,14 @@ Requirements: `docs/01_Technical_Requirements_MVP.md` (source of truth; mileston
 ## Commands (run in `app/`)
 - `uv sync` install; `uv run fxlab info`; `uv run fxlab-ui`
 - Market data (M1): `uv run fxlab mt5 status`, `uv run fxlab data update|status|spread|snapshot`
+- Indicator parity (M2): `.\tools\install-mql5-tools.ps1` (repo root) (copies + compiles MQL5 scripts), the owner runs
+  Scripts/FxLab/FxLabExportIndicators in MT5, then `uv run fxlab parity indicators`
 - Checks, all must pass before a commit: `./check.ps1` from the repo root (format, lint, mypy, import rules, tests).
 - New migration: `uv run alembic revision -m "..."` (files in `src/fxlab/infra/storage/migrations/versions`)
 
 ## Rules
+- Indicators must match MT5's reference code in MQL5/Indicators/Examples (FR-25); the export
+  script columns and `fxlab.indicators.parity.EXPORT_COLUMNS` must stay identical.
 - Python 3.12 only (the machine also has 2.7; never use bare `python` in bash).
 - Core packages must not import `fxlab.infra`, `fxlab.ui`, `fxlab.cli`, PySide6 or MetaTrader5
   (enforced by import-linter). Only `fxlab.infra.mt5` imports MetaTrader5. Wiring happens in `fxlab.bootstrap`.

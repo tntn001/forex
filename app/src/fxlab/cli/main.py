@@ -12,10 +12,13 @@ import fxlab
 from fxlab import bootstrap
 from fxlab.config import CONFIG_ENV_VAR, ConfigError
 from fxlab.domain.server_time import server_utc_offset
+from fxlab.indicators.parity import TOLERANCE
 from fxlab.marketdata.ports import GatewayError
+from fxlab.services.indicator_parity import ParityError
 from fxlab.services.market_data import MarketDataError, MarketDataService
 
-Handler = Callable[[bootstrap.AppContext, argparse.Namespace], None]
+# A handler returns the process exit code.
+Handler = Callable[[bootstrap.AppContext, argparse.Namespace], int]
 
 
 def _utc(value: datetime | None) -> str:
@@ -47,7 +50,7 @@ def _print_rows(rows: dict[str, str]) -> None:
 # ---------------------------------------------------------------------- commands
 
 
-def _info(ctx: bootstrap.AppContext, _args: argparse.Namespace) -> None:
+def _info(ctx: bootstrap.AppContext, _args: argparse.Namespace) -> int:
     settings = ctx.settings
     _print_rows(
         {
@@ -59,15 +62,17 @@ def _info(ctx: bootstrap.AppContext, _args: argparse.Namespace) -> None:
             "schema revision": ctx.schema_revision() or "(none)",
         }
     )
+    return 0
 
 
 def _with_market_data(action: Callable[[MarketDataService, argparse.Namespace], None]) -> Handler:
-    def handler(ctx: bootstrap.AppContext, args: argparse.Namespace) -> None:
+    def handler(ctx: bootstrap.AppContext, args: argparse.Namespace) -> int:
         service = bootstrap.market_data_service(ctx)
         try:
             action(service, args)
         finally:
             service.close()
+        return 0
 
     return handler
 
@@ -191,6 +196,32 @@ def _data_snapshot(service: MarketDataService, args: argparse.Namespace) -> None
     )
 
 
+def _parity_indicators(ctx: bootstrap.AppContext, args: argparse.Namespace) -> int:
+    reports = bootstrap.indicator_parity_service(ctx).run(args.symbol)
+    for report in reports:
+        verdict = "PASS" if report.passed else "FAIL"
+        print(
+            f"\n{report.symbol}  {verdict}  bars exported {report.exported_bars}, "
+            f"matched {report.matched_bars}, price mismatches {report.price_mismatches}"
+        )
+        _print_table(
+            ("indicator", "bars", "max |diff|", "worst at", "result"),
+            [
+                (
+                    c.column,
+                    c.compared,
+                    f"{c.max_abs_diff:.3e}",
+                    _utc(c.worst_at.to_pydatetime()) if c.worst_at is not None else "-",
+                    "ok" if c.passed else "FAIL",
+                )
+                for c in report.columns
+            ],
+        )
+    passed = all(r.passed for r in reports)
+    print(f"\nTolerance {TOLERANCE:g}: {'all indicators match MT5' if passed else 'MISMATCH'}")
+    return 0 if passed else 1
+
+
 # ---------------------------------------------------------------------- parser
 
 
@@ -243,6 +274,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "--to", dest="end", type=_day, help="end day, exclusive (YYYY-MM-DD, UTC)"
     )
     snapshot.set_defaults(handler=_with_market_data(_data_snapshot))
+
+    parity = commands.add_parser("parity", help="checks against MT5")
+    parity_cmds = parity.add_subparsers(dest="parity_command", required=True, metavar="COMMAND")
+    parity_cmds.add_parser(
+        "indicators",
+        parents=[symbols],
+        help="compare Python indicators with the FxLabExportIndicators export (FR-25)",
+    ).set_defaults(handler=_parity_indicators)
     return parser
 
 
@@ -254,13 +293,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     try:
-        args.handler(ctx, args)
-    except (GatewayError, MarketDataError) as exc:
+        code: int = args.handler(ctx, args)
+    except (GatewayError, MarketDataError, ParityError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:
         ctx.close()
-    return 0
+    return code
 
 
 if __name__ == "__main__":

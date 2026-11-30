@@ -11,10 +11,12 @@ from sqlalchemy import Engine
 from fxlab.config import Settings, load_settings
 from fxlab.infra.code_version import CodeVersion, get_code_version
 from fxlab.infra.logs import configure_logging
+from fxlab.infra.mt5.exports import IndicatorExportReader
 from fxlab.infra.storage.db import create_sqlite_engine
 from fxlab.infra.storage.market_repository import SqlMarketDataRepository
 from fxlab.infra.storage.migrate import current_revision, upgrade_to_head
 from fxlab.infra.storage.parquet import ParquetBarStore, ParquetSnapshotStore
+from fxlab.services.indicator_parity import IndicatorParityService
 from fxlab.services.market_data import MarketDataService
 
 log = logging.getLogger(__name__)
@@ -67,4 +69,12 @@ def market_data_service(ctx: AppContext) -> MarketDataService:
         repository=SqlMarketDataRepository(ctx.engine),
         settings=ctx.settings.data,
         code_version=str(ctx.code_version),
+    )
+
+
+def indicator_parity_service(ctx: AppContext) -> IndicatorParityService:
+    return IndicatorParityService(
+        bars=ParquetBarStore(ctx.settings.paths.market_data_dir),
+        exports=IndicatorExportReader(ctx.settings.mt5.common_files_dir),
+        symbols=ctx.settings.data.symbols,
     )

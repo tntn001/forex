@@ -6,10 +6,11 @@ from pathlib import Path
 import pytest
 
 import fxlab
-from fakes import FakeGateway, trading_bars, utc
+from fakes import FakeGateway, bump, mt5_like_export, trading_bars, utc, write_csv
 from fxlab import bootstrap
 from fxlab.cli.main import main
 from fxlab.config import DataSettings
+from fxlab.infra.mt5.exports import IndicatorExportReader
 from fxlab.infra.storage.market_repository import SqlMarketDataRepository
 from fxlab.infra.storage.migrate import head_revision
 from fxlab.infra.storage.parquet import ParquetBarStore, ParquetSnapshotStore
@@ -107,3 +108,27 @@ def test_data_error_exit_code(
 ) -> None:
     assert run(config_file, "data", "snapshot") == 1
     assert "no stored bars" in capsys.readouterr().err
+
+
+def test_parity_indicators(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    common = tmp_path / "common"
+    config = tmp_path / "fxlab.toml"
+    config.write_text(
+        f'[paths]\ndata_dir = "data"\n[logging]\nconsole = false\n'
+        f'[mt5]\ncommon_files_dir = "{common.as_posix()}"\n[data]\nsymbols = ["EURUSD"]\n',
+        encoding="utf-8",
+    )
+    assert run(config, "parity", "indicators") == 1
+    assert "FxLabExportIndicators" in capsys.readouterr().err
+
+    bars = trading_bars(utc(2026, 8, 2, 21), utc(2026, 11, 29, 22))
+    ParquetBarStore(tmp_path / "data" / "market").upsert("EURUSD", bars)
+    export = mt5_like_export(bars)
+    write_csv(export, IndicatorExportReader(common).path("EURUSD"))
+    assert run(config, "parity", "indicators") == 0
+    assert "all indicators match MT5" in capsys.readouterr().out
+
+    bump(export, 400, "rsi_14", 0.01)
+    write_csv(export, IndicatorExportReader(common).path("EURUSD"))
+    assert run(config, "parity", "indicators") == 1
+    assert "MISMATCH" in capsys.readouterr().out

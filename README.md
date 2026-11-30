@@ -9,8 +9,9 @@ template Expert Advisor. Requirements: [docs/01_Technical_Requirements_MVP.md](d
 | `config/` | Example settings file (`fxlab.example.toml`) |
 | `docs/` | Requirements and design documents |
 | `check.ps1` | Runs all checks (format, lint, type check, import rules, tests). Code is kept local, no CI server |
+| `tools/` | MQL5 helper scripts (`tools/mql5`) and `install-mql5-tools.ps1`, which copies and compiles them into the MT5 data folder |
 
-`ea/` (MQL5 template EA) and `tools/` are added by the milestones that need them (M2, M4).
+`ea/` (MQL5 template EA) is added in M4.
 
 ## Quick start
 

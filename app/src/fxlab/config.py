@@ -63,10 +63,19 @@ class LoggingSettings(_Section):
     file_backup_count: int = Field(default=10, ge=1)
 
 
+def default_mt5_common_files() -> Path:
+    """MT5's shared ``Common/Files`` folder, readable by every terminal (FILE_COMMON)."""
+    app_data = os.environ.get("APPDATA")
+    base = Path(app_data) if app_data else Path.home() / "AppData" / "Roaming"
+    return base / "MetaQuotes" / "Terminal" / "Common" / "Files"
+
+
 class Mt5Settings(_Section):
     """Connection to a running MT5 terminal. Credentials are never stored here (FR-01)."""
 
     terminal_path: Path | None = None  # None: the terminal MT5 picks (the one already running)
+    # App <-> EA exchange folder root (section 8); files live under its fxapp subfolder.
+    common_files_dir: Path = Field(default_factory=default_mt5_common_files)
     timeout_ms: int = Field(default=60_000, gt=0)
     max_connect_attempts: int = Field(default=5, ge=1)  # FR-08, exponential backoff between tries
 

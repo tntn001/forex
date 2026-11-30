@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from fxlab.domain.server_time import server_series_to_utc, utc_to_server
+from fxlab.domain.server_time import server_series_to_utc, utc_series_to_server, utc_to_server
 from fxlab.domain.symbols import SymbolSpec
+from fxlab.indicators.parity import EXPORT_COLUMNS, _python_indicators
 from fxlab.marketdata.bars import TIME, normalize_bars
 from fxlab.marketdata.ports import TerminalStatus
 
@@ -112,3 +114,27 @@ def utc(  # noqa: PLR0913, PLR0917 - mirrors the datetime constructor
     microsecond: int = 0,
 ) -> datetime:
     return datetime(year, month, day, hour, minute, second, microsecond, tzinfo=UTC)
+
+
+# ---------------------------------------------------------------------- frames and MT5 exports
+
+
+def mt5_like_export(bars: pd.DataFrame, last: int = 800) -> pd.DataFrame:
+    """What the MQL5 script would write: the last bars, computed on the whole history."""
+    values = pd.DataFrame(_python_indicators(bars))
+    frame = pd.concat([bars[[TIME, "open", "high", "low", "close"]], values], axis=1)
+    return frame.iloc[-last:].reset_index(drop=True)[list(EXPORT_COLUMNS)]
+
+
+def bump(frame: pd.DataFrame, row: int, column: str, delta: float) -> None:
+    values = frame[column].to_numpy().copy()
+    values[row] += delta
+    frame[column] = values
+
+
+def write_csv(frame: pd.DataFrame, path: Path) -> None:
+    out = frame.copy()
+    server = utc_series_to_server(out[TIME])
+    out[TIME] = (server - pd.Timestamp("1970-01-01")) // pd.Timedelta(seconds=1)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out.to_csv(path, index=False, float_format="%.10f")
