@@ -44,4 +44,5 @@ Requirements: `docs/01_Technical_Requirements_MVP.md` (source of truth; mileston
 - MT5 H1 history is capped at ~100,000 bars (from 2010-10); stored bars are never deleted, so
   the local history keeps growing past that cap.
 - Never place orders, change MT5 terminal settings or enable Algo Trading. MT5 access is read-only.
-- Code stays local: no remote, no push (owner decision 2026-11-30).
+- Remote: origin = github.com/tntn001/forex (owner pushed everything 2026-12-01). Push only
+  when the owner asks.
