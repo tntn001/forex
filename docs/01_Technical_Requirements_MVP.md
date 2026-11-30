@@ -1,7 +1,7 @@
 # Tài liệu Yêu cầu Kỹ thuật & Kiến trúc — MVP
 
 **Dự án:** Hệ thống nghiên cứu, kiểm định và xuất chiến thuật Forex sang Expert Advisor (MT5)
-**Phiên bản tài liệu:** 0.7 (bản nháp để review)
+**Phiên bản tài liệu:** 0.8 (bản nháp để review)
 **Ngày:** 2026-11-30
 **Trạng thái:** Đã chốt Q1–Q3, Q15, đòn bẩy. Đã chốt rủi ro 2,5%/lệnh. Chờ các câu hỏi mở còn lại tại mục 14
 
@@ -185,7 +185,7 @@ Lý do tham khảo khi so sánh các mức:
 | Algo Trading | Đang **tắt** (`trade_allowed = False`) | Phải bật trước khi EA chạy demo (M7/G-5). Chỉ đọc dữ liệu thì không cần |
 | Symbol | Tên không hậu tố. Cả 4 cặp: lot min 0,01, step 0,01, max 200, contract 100.000, stops_level 0, swap ×3 vào thứ Tư | Xác nhận giả định mục 3.1 và FR-31 |
 | Tick value | EURUSD/GBPUSD/AUDUSD 1,0 USD/tick/lot; USDJPY 0,6267 USD/tick/lot tại thời điểm đo | 1 pip USDJPY @ 0,01 lot ≈ 0,063 USD → trần SL 2,5% ≈ 39 pip (thay đổi theo tỷ giá, EA tính động) |
-| Spread tức thời | 9–10 point (0,9–1,0 pip) cả 4 cặp lúc 14:08 UTC | Cao hơn nhiều so với mức trung bình công bố 0,1 pip. Có thể do demo hoặc thời điểm đo; **FR-05 phải đo phân phối spread thực tế**, không dùng số công bố |
+| Spread tức thời | **Đính chính (v0.8):** lần đo đầu 0,9–1,0 pip là trên tài khoản Standard. Tài khoản demo Raw Spread đo lại được 0,0–0,2 pip (theo thread triển khai) | Khớp mức công bố. Vẫn giữ FR-05: mô hình chi phí dùng phân phối spread đo thực tế theo giờ, gồm cả giờ tin tức và giờ chuyển phiên khi spread giãn rộng |
 | Lịch sử H1 | ≈ 100.000 nến/cặp, từ tháng 10/2010 đến nay (≈ 16 năm) | Đủ cho walk-forward: ví dụ holdout 20% ≈ 3,2 năm cuối, phần còn lại ≈ 12,8 năm |
 | Giờ server | UTC+2 tại thời điểm đo (mùa đông) | Xác nhận mô hình GMT+2/+3 theo DST Mỹ; chuyển đổi phải theo quy tắc DST, không cộng cố định |
 
@@ -306,6 +306,8 @@ Mục tiêu: xếp hạng cặp tiền theo khả năng giao dịch được tr�
 | FR-22 | Mỗi tham số có miền giá trị và bước khai báo sẵn, dùng làm không gian tối ưu. | P0 |
 | FR-23 | Stop-loss là bắt buộc với mọi chiến thuật. Cấm martingale, grid, nhồi lệnh khi lỗ ở cấp thiết kế thư viện luật. | P0 |
 | FR-24 | MVP hỗ trợ 2–3 họ chiến thuật **[CẦN CHỐT]**. Đề xuất: (a) theo xu hướng: giao cắt EMA + lọc ADX, SL/TP theo ATR; (b) breakout: phá vỡ kênh Donchian theo phiên; (c) đảo chiều: RSI/Bollinger trong regime range. | P0 |
+| FR-26 | **Bộ lọc tin tức theo lịch** là một thành phần của chiến thuật: không mở lệnh mới trong khoảng [−X, +Y] phút quanh tin quan trọng đã có lịch (mức tác động cao, liên quan đồng tiền của cặp). X, Y, danh sách loại tin là tham số. Dùng được khi chạy thật vì lịch tin công bố trước. Backtest phải áp dụng đúng bộ lọc này trên lịch tin lịch sử. Nguồn lịch tin lịch sử và độ phủ từ 2010 **[CẦN XÁC MINH]** (ứng viên: lịch kinh tế tích hợp của MT5 qua hàm `Calendar*` trong MQL5, xuất ra file cho Python). Nếu không có nguồn đủ phủ, dùng RK-10 nhập tay và ghi rõ hạn chế trong báo cáo. | P1 |
+| FR-27 | **Không loại bỏ dữ liệu quanh sự kiện lớn** (khủng hoảng, bầu cử, can thiệp NHTW, flash crash) khỏi backtest và kiểm định. Các sự kiện bất ngờ không lọc trước được khi chạy thật, nên phải nằm trong dữ liệu kiểm định. Báo cáo kiểm định liệt kê riêng hiệu quả trong các giai đoạn này để đánh giá rủi ro. | P0 |
 | FR-25 | Chỉ báo chỉ dùng loại có định nghĩa khớp chính xác với hàm built-in MT5 (iMA, iRSI, iATR, iADX, iBands…) hoặc tự cài đặt ở cả hai phía. Giá trị chỉ báo Python phải khớp MT5 trong sai số 1e-6 **[ĐỀ XUẤT]** sau giai đoạn warm-up. | P0 |
 
 ### 5.4 Backtest
@@ -431,7 +433,7 @@ Các giới hạn này là **input của EA**, không nằm trong file cấu hì
 | RK-07 | Độ trượt giá tối đa (deviation) | Cấu hình theo cặp |
 | RK-08 | Stop-loss bắt buộc, khoảng cách tối thiểu ≥ stop level của broker | Bắt buộc |
 | RK-09 | Chặn mở lệnh quanh mở/đóng cửa tuần | Ví dụ 2 giờ cuối thứ Sáu |
-| RK-10 | Khung giờ chặn nhập tay (tin tức quan trọng) | Danh sách do người dùng nhập |
+| RK-10 | Khung giờ chặn (tin tức quan trọng): danh sách nhập tay, độc lập với bộ lọc tin của chiến thuật (FR-26) | Danh sách do người dùng nhập |
 | RK-11 | Magic number riêng cho từng (chiến thuật, cặp). EA chỉ quản lý lệnh của mình | Bắt buộc |
 | RK-12 | Kiểm tra loại tài khoản: cấu hình `demo` không chạy trên tài khoản real và ngược lại (`ACCOUNT_TRADE_MODE`) | Bắt buộc |
 | RK-13 | Kill switch: một file cờ hoặc GlobalVariable do app/người dùng đặt khiến mọi EA đóng băng mở lệnh mới | Bắt buộc |
@@ -644,7 +646,7 @@ Sắp xếp theo mức ảnh hưởng tới thiết kế.
 | Q7 | Có cho giữ lệnh qua đêm và qua cuối tuần? | Chi phí swap, rủi ro gap, RK-09 | Cho qua đêm, không giữ qua cuối tuần |
 | Q8 | MT5 live chạy trên PC cá nhân hay VPS? | Yêu cầu vận hành, độ trễ, chế độ headless | VPS Windows gần server IC Markets cho live; PC cho nghiên cứu |
 | Q9 | Một cặp chỉ chạy một chiến thuật tại một thời điểm? | Registry, RiskGuard, magic number | Có, MVP giới hạn 1 chiến thuật Live mỗi cặp |
-| Q10 | Cần lọc tin tức trong MVP hay chỉ khung giờ chặn nhập tay? | Phạm vi tích hợp | Nhập tay trong MVP |
+| Q10 | ~~Lọc tin tức~~ | | **Đã chốt hướng:** giữ dữ liệu sự kiện trong kiểm định (FR-27); bộ lọc tin theo lịch là tham số chiến thuật (FR-26, phụ thuộc nguồn lịch tin lịch sử); RK-10 nhập tay làm lớp bảo vệ |
 | Q11 | ~~Lưu mã nguồn~~ | | **Đã chốt: Git trong D:\Work\Forex + GitHub private** |
 | Q12 | Phân phối app dạng file .exe (PyInstaller) hay chạy từ môi trường Python? | Đóng gói, M10 | Chạy từ môi trường `uv` trong MVP, đóng gói .exe ở bản phát hành |
 | Q13 | Ngôn ngữ giao diện: tiếng Việt, tiếng Anh, hay cả hai? | UI | Tiếng Anh cho thuật ngữ, tiếng Việt cho mô tả; hoặc chỉ tiếng Việt |
@@ -670,9 +672,24 @@ Sắp xếp theo mức ảnh hưởng tới thiết kế.
 ## 16. Giai đoạn 2 (định hướng, không thuộc MVP)
 - Lớp lọc ML: huấn luyện trên đặc trưng tại thời điểm tín hiệu, xuất ONNX, EA nạp bằng `OnnxCreate`. Áp dụng cùng quy trình walk-forward và cổng duyệt, cộng thêm parity đầu ra mô hình Python–ONNX–MQL5.
 - Thông báo ngoài (Telegram/email).
-- Lọc tin tức tự động.
+- Lọc tin tức tự động (tải lịch tin trực tiếp khi chạy live).
 - Danh mục nhiều chiến thuật, phân bổ rủi ro theo tương quan.
-- Kiểm định thống kê nâng cao (Deflated Sharpe, Reality Check).
+- Kiểm định thống kê nâng cao (Deflated Sharpe, Reality Check) cho toàn bộ pipeline.
+
+### 16.1 Bộ máy tìm kiếm chiến thuật mới (sau MVP, đã được chủ dự án đồng ý)
+Mục tiêu: dùng toàn bộ ≈ 16 năm dữ liệu H1 để tìm tổ hợp luật mới. **Mục tiêu là chiến thuật bền vững, không phải chiến thuật "chưa ai dùng".** Chỉ bắt đầu khi pipeline kiểm định MVP (G-1 → G-5) đã chạy ổn định.
+
+Rủi ro chính: quét hàng nghìn tổ hợp trên cùng dữ liệu chắc chắn tìm ra tổ hợp lãi đẹp chỉ do ngẫu nhiên (data snooping). Biện pháp kiểm soát bắt buộc:
+
+| Mã | Biện pháp |
+|---|---|
+| SR-01 | **Holdout cuối khoá cứng**, tách riêng cho bộ máy tìm kiếm, chỉ dùng **một lần** cho mỗi chiến thuật ứng viên cuối cùng (mở rộng FR-44). |
+| SR-02 | **Ghi và phạt theo tổng số tổ hợp đã thử** trên toàn bộ lịch sử tìm kiếm (không chỉ từng lần chạy): Deflated Sharpe Ratio, hoặc White's Reality Check / SPA test. Ứng viên phải vượt ngưỡng đã hiệu chỉnh. |
+| SR-03 | **Yêu cầu lý giải kinh tế/hành vi thị trường** cho mỗi quy tắc (ví dụ: động lượng phiên London, đảo chiều sau quá mua). Quy tắc không giải thích được bị loại dù số liệu đẹp. Lý giải được người duyệt ghi vào registry. |
+| SR-04 | Không gian tìm kiếm giới hạn trong thư viện luật có parity MQL5 (FR-20), để mọi ứng viên xuất được sang EA khuôn mẫu. |
+| SR-05 | **Giữ nguyên dữ liệu sự kiện lớn** (FR-27); bộ lọc tin theo lịch (FR-26) được phép là một thành phần của tổ hợp. |
+| SR-06 | Ứng viên đi đủ cổng G-1 → G-6, bao gồm demo forward. Không có lối tắt. |
+| SR-07 | Ưu tiên tổ hợp đơn giản (ít tham số); phạt độ phức tạp trong hàm xếp hạng. |
 
 ---
 
@@ -684,5 +701,6 @@ Sắp xếp theo mức ảnh hưởng tới thiết kế.
 | 0.3 | 2026-11-30 | Chốt đòn bẩy 1:100, phương án A, giữ DD 30%. Thêm mục 3.2 (trần SL và đánh đổi); RK-01 3% → 2%, RK-02 6% → 4% |
 | 0.4 | 2026-11-30 | Chốt rủi ro 2,5%/lệnh: RK-01 → 2,5%, RK-02 → 5%, trần SL 25 pip (≈ 37–40 pip (theo tỷ giá USDJPY) USDJPY), bổ sung xác suất DD ở 2,5% |
 | 0.5 | 2026-11-30 | Commission mặc định theo mức công bố IC Markets (3,5 USD/lot/chiều), chờ đối chiếu sao kê |
+| 0.8 | 2026-11-30 | Đính chính spread mục 3.3 (Raw demo 0,0–0,2 pip). Thêm FR-26 (bộ lọc tin theo lịch), FR-27 (giữ dữ liệu sự kiện lớn), mục 16.1 bộ máy tìm kiếm chiến thuật sau MVP (SR-01 → SR-07). Chốt hướng Q10 |
 | 0.7 | 2026-11-30 | Bổ sung mục 3.3 kết quả kiểm tra môi trường thực tế (MT5 demo); cập nhật các mục [CẦN XÁC MINH] đã kiểm chứng |
 | 0.6 | 2026-11-30 | Demo 200 USD; thêm FR-33b vốn ảo 100 USD. Python 3.12 (máy có cả 2.7, dự án pin 3.12). Git + GitHub riêng tư |
