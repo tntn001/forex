@@ -189,7 +189,7 @@ def test_export_package(ctx: bootstrap.AppContext) -> None:  # noqa: F811
     assert result.deployed_to is not None
     assert result.deployed_to.read_text(encoding="ascii") == cfg
     set_text = (result.folder / f"{stem}.set").read_bytes().decode("utf-16")
-    assert "InpMagic=" in set_text
+    assert f"InpConfig={stem}.cfg" in set_text
     assert "\r\n" in set_text
     manifest = json.loads((result.folder / "manifest.json").read_text(encoding="ascii"))
     assert manifest["version_id"] == v.id

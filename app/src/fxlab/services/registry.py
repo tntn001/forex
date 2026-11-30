@@ -20,12 +20,14 @@ from fxlab.backtest.engine import BacktestConfig
 from fxlab.domain.server_time import utc_to_server
 from fxlab.export.package import (
     DEFAULT_EXPIRY,
+    EaLimits,
     Mode,
     PackageFile,
     check_mode,
     manifest,
     render_config,
     render_set,
+    template_inputs,
 )
 from fxlab.marketdata.ports import SnapshotRecord
 from fxlab.registry.gates import (
@@ -48,13 +50,11 @@ from fxlab.registry.versions import (
     EA_MIN_VERSION,
     StrategyVersion,
     config_hash,
-    magic_number,
     next_semver,
 )
 from fxlab.research.montecarlo import drawdown_probability
-from fxlab.rules.families import trend_params
 from fxlab.services.research import StoredStudy, candidate_hash
-from fxlab.services.strategy_parity import StrategyParityResult, ea_inputs
+from fxlab.services.strategy_parity import StrategyParityResult
 
 log = logging.getLogger(__name__)
 
@@ -476,9 +476,15 @@ class RegistryService:
         config_text = render_config(
             version, mode=mode, account_login=account_login, expires_utc=now + DEFAULT_EXPIRY
         )
-        inputs = ea_inputs(trend_params(version.params), self._config, self._commission, "tester")
-        inputs["InpMagic"] = magic_number(version.family, version.symbol)
         stem = f"{version.strategy_id}_{version.semver}"
+        limits = EaLimits(
+            risk_fraction=self._config.risk_fraction,
+            daily_loss_limit=self._config.daily_loss_limit,
+            max_drawdown=self._config.max_drawdown,
+            friday_block_hours=self._config.friday_block_hours,
+            commission_per_lot_side=self._commission,
+        )
+        inputs = template_inputs(f"{stem}.cfg", limits)
         files = [
             PackageFile(f"{stem}.cfg", config_text),
             PackageFile(f"{stem}.set", render_set(inputs), encoding="utf-16"),

@@ -20,6 +20,10 @@ Requirements: `docs/01_Technical_Requirements_MVP.md` (source of truth; mileston
   `--from/--to`), `version accept ID G4 --reason ...`, `version promote|suspend|retire`,
   `version export ID --mode tester|demo|live [--account N] [--deploy]`. Approved and Live are
   UI-only (FR-72); the audit log is append-only (SQLite triggers).
+- Template EA (M7): `ea/Experts/FxLab/FxTemplateEA.mq5` + `ea/Include/FxLab/*.mqh` (installed by
+  `.\tools\install-mql5-tools.ps1`). `uv run fxlab ea test` (MT5 closed) runs the 22 tester
+  scenarios (config errors, every RK limit); `fxlab ea list`. In the tester the EA uses
+  Common/Files/fxapp/tester, never fxapp. Report: docs/03_M7_EA_Test_Report.md.
 - Backtest golden (M3): `tests/golden/expected/*.json` changes only after review; accept with
   `$env:FXLAB_UPDATE_GOLDEN = "1"; uv run pytest tests/golden`.
 - New migration: `uv run alembic revision -m "..."` (files in `src/fxlab/infra/storage/migrations/versions`)

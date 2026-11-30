@@ -12,6 +12,7 @@ from sqlalchemy import Engine
 from fxlab.config import Settings, load_settings
 from fxlab.infra.code_version import CodeVersion, get_code_version
 from fxlab.infra.logs import configure_logging
+from fxlab.infra.mt5.ea_files import TesterEaFiles
 from fxlab.infra.mt5.exports import IndicatorExportReader, StrategyExportReader
 from fxlab.infra.storage.db import create_sqlite_engine
 from fxlab.infra.storage.market_repository import SqlMarketDataRepository
@@ -21,12 +22,17 @@ from fxlab.infra.storage.registry_repository import SqlRegistryRepository
 from fxlab.infra.storage.research_repository import ParquetResearchArtifacts, SqlResearchRepository
 from fxlab.registry.versions import StrategyVersion
 from fxlab.rules.families import trend_params
+from fxlab.services.ea_tests import EaTestService
 from fxlab.services.indicator_parity import IndicatorParityService
 from fxlab.services.market_data import MarketDataService
 from fxlab.services.registry import RegistryService
 from fxlab.services.research import ResearchService
 from fxlab.services.screening import ScreeningService
-from fxlab.services.strategy_parity import StrategyParityResult, StrategyParityService
+from fxlab.services.strategy_parity import (
+    StrategyParityResult,
+    StrategyParityService,
+    StrategyTesterPort,
+)
 
 log = logging.getLogger(__name__)
 
@@ -89,15 +95,25 @@ def indicator_parity_service(ctx: AppContext) -> IndicatorParityService:
     )
 
 
-def strategy_parity_service(ctx: AppContext, *, launch: bool) -> StrategyParityService:
-    """``launch``: also wire the Strategy Tester (finds the MT5 install on disk)."""
+def _strategy_tester(ctx: AppContext) -> StrategyTesterPort:
+    """The MT5 Strategy Tester of the configured terminal (found on disk)."""
     from fxlab.infra.tester.runner import StrategyTester, find_terminal  # noqa: PLC0415
 
     mt5 = ctx.settings.mt5
-    tester = None
-    if launch:
-        terminals_root = mt5.common_files_dir.parent.parent  # .../MetaQuotes/Terminal
-        tester = StrategyTester(find_terminal(mt5.terminal_path, terminals_root))
+    terminals_root = mt5.common_files_dir.parent.parent  # .../MetaQuotes/Terminal
+    return StrategyTester(find_terminal(mt5.terminal_path, terminals_root))
+
+
+def ea_test_service(ctx: AppContext) -> EaTestService:
+    return EaTestService(
+        tester=_strategy_tester(ctx), files=TesterEaFiles(ctx.settings.mt5.common_files_dir)
+    )
+
+
+def strategy_parity_service(ctx: AppContext, *, launch: bool) -> StrategyParityService:
+    """``launch``: also wire the Strategy Tester (finds the MT5 install on disk)."""
+    mt5 = ctx.settings.mt5
+    tester = _strategy_tester(ctx) if launch else None
     return StrategyParityService(
         bars=ParquetBarStore(ctx.settings.paths.market_data_dir),
         repository=SqlMarketDataRepository(ctx.engine),

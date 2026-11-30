@@ -19,6 +19,47 @@ from fxlab.registry.versions import StrategyVersion, magic_number
 
 SCHEMA_VERSION = 1
 DEFAULT_EXPIRY = timedelta(days=90)  # FR-82 proposal: forces a periodic review
+TEMPLATE_EXPERT = r"FxLab\FxTemplateEA.ex5"  # under MQL5/Experts
+
+
+@dataclass(frozen=True, slots=True)
+class EaLimits:
+    """Hard limits of the template EA (section 6.2), its inputs; defaults as in the .mq5."""
+
+    risk_fraction: float = 0.025  # RK-01
+    daily_loss_limit: float = 0.05  # RK-02
+    max_drawdown: float = 0.30  # RK-03
+    drawdown_warning: float = 0.20  # RK-03a
+    max_positions_ea: int = 1  # RK-04
+    max_positions_account: int = 1
+    max_lot: float = 0.01  # RK-05 (capital below 300 USD)
+    max_spread_points: int = 20  # RK-06
+    deviation_points: int = 10  # RK-07
+    min_sl_points: int = 0  # RK-08, beyond the broker stop level
+    friday_block_hours: int = 2  # RK-09
+    commission_per_lot_side: float = 3.5
+
+
+def template_inputs(
+    config_name: str, limits: EaLimits, *, clear_halt: bool = False
+) -> dict[str, float | int | str]:
+    """FxTemplateEA inputs (names as in the .mq5) for the strategy file ``config_name``."""
+    return {
+        "InpConfig": config_name,
+        "InpRiskFraction": limits.risk_fraction,
+        "InpDailyLossLimit": limits.daily_loss_limit,
+        "InpMaxDrawdown": limits.max_drawdown,
+        "InpDrawdownWarning": limits.drawdown_warning,
+        "InpMaxPositionsEa": limits.max_positions_ea,
+        "InpMaxPositionsAccount": limits.max_positions_account,
+        "InpMaxLot": limits.max_lot,
+        "InpMaxSpreadPoints": limits.max_spread_points,
+        "InpDeviationPoints": limits.deviation_points,
+        "InpMinSlPoints": limits.min_sl_points,
+        "InpFridayBlockHrs": limits.friday_block_hours,
+        "InpCommissionSide": limits.commission_per_lot_side,
+        "InpClearHalt": "true" if clear_halt else "false",
+    }
 
 
 class Mode(StrEnum):
