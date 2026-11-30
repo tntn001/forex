@@ -67,6 +67,8 @@ class StrategyExportSource(Protocol):
 
     def read_skipped(self, symbol: str, tag: str) -> pd.DataFrame | None: ...
 
+    def read_quotes(self, symbol: str, tag: str) -> pd.DataFrame | None: ...
+
 
 @dataclass(frozen=True, slots=True)
 class StrategyParityResult:
@@ -102,6 +104,31 @@ def _reasons(frame: pd.DataFrame | None, column: str = "reason") -> dict[str, in
     if frame is None or frame.empty:
         return {}
     return {str(k): int(v) for k, v in frame[column].value_counts().sort_index().items()}
+
+
+def _tester_view(
+    bars: pd.DataFrame, costs: CostModel, spec: SymbolSpec, tester: pd.DataFrame | None
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Bars and quotes for the Python run, as the Strategy Tester could trade them.
+
+    In the test period the tester's prices replace the bar's open, high and low (ticks in a
+    closed session, such as the first minutes of the week, trigger no stop and fill no
+    order) and its Ask replaces the spread profile. Elsewhere (the warm-up history, where no
+    trade is opened) the stored bars and the hourly spread profile are used.
+    """
+    spread = pd.Series(
+        [costs.spread_points_by_hour[h] for h in bars[TIME].dt.hour], dtype="float64"
+    )
+    view = bars.assign(
+        spread_points=spread,
+        ask_high=bars["high"] + spread * spec.point,
+        ask_low=bars["low"] + spread * spec.point,
+    )
+    if tester is not None:
+        view = view.set_index(TIME)
+        view.update(tester.set_index(TIME))
+        view = view.reset_index()
+    return view[list(bars.columns)], view[["spread_points", "ask_high", "ask_low"]]
 
 
 class StrategyParityService:
@@ -182,7 +209,8 @@ class StrategyParityService:
         if bars.empty or bars[TIME].iloc[-1] < pd.Timestamp(start_utc):
             raise StrategyParityError(f"no stored bars for {symbol} in the test period")
         signals = trend_signals(bars, params, start=start_utc)
-        result = run_backtest(bars, signals, spec, costs, self._config)
+        traded, quotes = _tester_view(bars, costs, spec, self._exports.read_quotes(symbol, RUN_TAG))
+        result = run_backtest(traded, signals, spec, costs, self._config, quotes=quotes)
         ea_trades = ea_trades[ea_trades["entry_time"] < pd.Timestamp(end_utc)]
         return StrategyParityResult(
             report=compare_trades(symbol, result.trades, ea_trades),

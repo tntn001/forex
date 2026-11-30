@@ -7,6 +7,7 @@ broker's advertised average.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 
 from fxlab.domain.symbols import SymbolSpec
@@ -14,6 +15,8 @@ from fxlab.domain.symbols import SymbolSpec
 HOURS = 24
 ACCOUNT_CURRENCY = "USD"
 # IC Markets Raw Spread MT5, published 2026-11-30; verify against the first statement (Q16).
+# Charged per side and rounded UP to the cent: 0.01 lot pays 0.04, not 0.035 (Strategy Tester,
+# 2026-11-30).
 DEFAULT_COMMISSION_PER_LOT_SIDE = 3.5
 # Adverse slippage on every market fill (entries, stop exits), in points (2 = 0.2 pip).
 DEFAULT_SLIPPAGE_POINTS = 2.0
@@ -76,3 +79,8 @@ def money_per_price_unit(spec: SymbolSpec, price: float) -> float:
     if spec.currency_base == ACCOUNT_CURRENCY:
         return spec.contract_size / price
     raise ValueError(f"{spec.symbol}: no conversion from {spec.currency_profit} to USD")
+
+
+def commission_money(lots: float, per_lot_side: float) -> float:
+    """Commission for one side of a trade, rounded up to the cent like the broker."""
+    return math.ceil(round(lots * per_lot_side * 100, 6)) / 100

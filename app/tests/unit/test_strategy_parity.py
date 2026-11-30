@@ -148,6 +148,7 @@ class FakeRepository:
 class FakeExports:
     trades: pd.DataFrame | None = None
     cleared: list[str] = field(default_factory=list)
+    quotes: pd.DataFrame | None = None
 
     def path(self, kind: str, symbol: str, tag: str) -> str:
         return f"{kind}-{symbol}-{tag}"
@@ -160,6 +161,9 @@ class FakeExports:
 
     def read_skipped(self, symbol: str, tag: str) -> pd.DataFrame | None:
         return pd.DataFrame({"reason": ["risk_too_high"]})
+
+    def read_quotes(self, symbol: str, tag: str) -> pd.DataFrame | None:
+        return self.quotes
 
 
 class EchoTester:
@@ -239,3 +243,30 @@ def test_service_errors() -> None:
         service(FakeExports()).run("EURUSD", *days, launch=False)
     with pytest.raises(StrategyParityError, match="no stored bars"):
         service(FakeExports(trades=trades([]))).run("GBPUSD", *days, launch=False)
+
+
+def test_ea_fill_times_are_compared_by_bar() -> None:
+    python = trades([(1, 1, 3, 2.0)])
+    ea = python.assign(
+        entry_time=python["entry_time"] + pd.Timedelta(minutes=1),
+        exit_time=python["exit_time"] + pd.Timedelta(minutes=37),
+    )
+    assert compare_trades("EURUSD", python, ea).passed
+
+
+def test_tester_quotes_replace_the_spread_profile() -> None:
+    # A 300-point Ask on every bar of the test period: no short can keep its stop.
+    period = BARS[BARS["time_utc"] >= pd.Timestamp(utc(2024, 2, 1))]
+    wide = pd.DataFrame(
+        {
+            "time_utc": period["time_utc"],
+            "spread_points": 300.0,
+            "ask_high": period["high"] + 0.003,
+            "ask_low": period["low"] + 0.003,
+        }
+    )
+    exports = FakeExports(trades=trades([]), quotes=wide)
+    result = service(exports).run(
+        "EURUSD", date(2024, 2, 1), date(2024, 3, 25), launch=False, params=PARAMS
+    )
+    assert result.python_skipped.get("invalid_stops", 0) > 0

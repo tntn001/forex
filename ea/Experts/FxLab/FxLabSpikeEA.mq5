@@ -11,6 +11,10 @@
 //| Output (Common\Files\fxapp\parity):                               |
 //|   ea_trades_<SYMBOL>_<TAG>.csv   one row per closed position      |
 //|   ea_skipped_<SYMBOL>_<TAG>.csv  signals not taken, with reason   |
+//|   ea_quotes_<SYMBOL>_<TAG>.csv   per H1 bar, tradable ticks only: |
+//|                                  first Bid and spread, Bid and Ask |
+//|                                  extremes (the Python parity run  |
+//|                                  replays these prices)            |
 //+------------------------------------------------------------------+
 #property copyright   "FX Lab"
 #property version     "1.00"
@@ -43,6 +47,14 @@ datetime g_last_bar = 0;
 double   g_peak = 0.0, g_day_start = 0.0;
 int      g_day = -1;
 bool     g_daily_blocked = false, g_halted = false;
+//--- orders queued at the bar's open, retried on later ticks while the session is closed
+bool     g_pending_exit = false;
+int      g_pending_dir = 0;
+datetime g_pending_signal = 0;
+double   g_pending_sl = 0.0, g_pending_tp = 0.0;
+//--- per-bar prices of the ticks the tester could trade on (stops ignore closed sessions)
+datetime g_q_time[];
+double   g_q_bid_open[], g_q_spread[], g_q_bid_high[], g_q_bid_low[], g_q_ask_high[], g_q_ask_low[];
 string   g_skipped[];
 
 //+------------------------------------------------------------------+
@@ -72,6 +84,7 @@ void OnDeinit(const int reason)
   {
    WriteTrades();
    WriteSkipped();
+   WriteQuotes();
    IndicatorRelease(g_fast);
    IndicatorRelease(g_slow);
    IndicatorRelease(g_adx);
@@ -130,14 +143,24 @@ double SizeLots(const double equity, const double sl_distance, const double pric
    double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
    double vmin = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
    double vmax = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
-   double loss_per_lot = sl_distance * value + 2.0 * InpCommissionSide;
-   double steps = MathFloor(equity * InpRiskFraction / loss_per_lot / step + 1e-9);
-   double lots = NormalizeDouble(steps * step, 8);
+   double move = sl_distance * value;
+   double budget = equity * InpRiskFraction;
+   double steps = MathFloor(budget / (move + 2.0 * InpCommissionSide) / step + 1e-9);
    double cap = InpMaxLot > 0.0 ? MathMin(vmax, InpMaxLot) : vmax;
-   lots = MathMin(lots, cap);
+   steps = MathMin(steps, MathFloor(cap / step + 1e-9));
+   //--- the broker rounds commission up per side; step down if that breaks the budget
+   while(steps > 0 && steps * step * move + 2.0 * CommissionMoney(steps * step) > budget + 1e-9)
+      steps--;
+   double lots = NormalizeDouble(steps * step, 8);
    if(lots < vmin - 1e-9)
      { reason = "risk_too_high"; return(0.0); }
    return(lots);
+  }
+
+//--- One side's commission, rounded up to the cent (fxlab.backtest.costs.commission_money).
+double CommissionMoney(const double lots)
+  {
+   return(MathCeil(NormalizeDouble(lots * InpCommissionSide * 100.0, 6)) / 100.0);
   }
 
 bool HasPosition()
@@ -148,15 +171,32 @@ bool HasPosition()
    return(false);
   }
 
-void ClosePosition(const string why)
+//--- Closes this EA's position; false while it is still open (e.g. session closed).
+bool ClosePosition(const string why)
   {
    for(int i = PositionsTotal() - 1; i >= 0; i--)
       if(PositionGetSymbol(i) == _Symbol && PositionGetInteger(POSITION_MAGIC) == InpMagic)
         {
-         g_trade.SetExpertMagicNumber(InpMagic);
          if(!g_trade.PositionClose(PositionGetInteger(POSITION_TICKET)))
+           {
             PrintFormat("FxLab: close (%s) failed: %d", why, g_trade.ResultRetcode());
+            return(false);
+           }
         }
+   return(true);
+  }
+
+//--- True when `t` falls in one of the symbol's trading sessions for that weekday.
+bool InTradeSession(const datetime t)
+  {
+   MqlDateTime d;
+   TimeToStruct(t, d);
+   long second = (long)t % 86400;
+   datetime from, to;
+   for(uint i = 0; SymbolInfoSessionTrade(_Symbol, (ENUM_DAY_OF_WEEK)d.day_of_week, i, from, to); i++)
+      if(second >= (long)from && second < (long)to)
+         return(true);
+   return(false);
   }
 
 void Skip(const datetime signal_time, const int direction, const string reason)
@@ -173,8 +213,27 @@ void Skip(const datetime signal_time, const int direction, const string reason)
 void OnTick()
   {
    datetime bar_time = iTime(_Symbol, PERIOD_H1, 0);
-   if(bar_time == 0 || bar_time == g_last_bar)
+   if(bar_time == 0)
       return;
+   TrackQuote(bar_time);
+   if(bar_time != g_last_bar)
+      NewBar(bar_time);
+   //--- orders go out on the first tick the session accepts, the one TrackQuote records
+   if(!InTradeSession(TimeCurrent()))
+      return;
+   if(g_pending_exit && ClosePosition("exit_signal"))
+      g_pending_exit = false;
+   if(!g_pending_exit && g_pending_dir != 0)
+      TryEntry();
+  }
+
+void NewBar(const datetime bar_time)
+  {
+   if(g_pending_dir != 0)
+     {
+      Skip(g_pending_signal, g_pending_dir, "market_closed");
+      g_pending_dir = 0;
+     }
    bool first = g_last_bar == 0;
    g_last_bar = bar_time;
    datetime signal_time = iTime(_Symbol, PERIOD_H1, 1);
@@ -184,7 +243,7 @@ void OnTick()
    g_peak = MathMax(g_peak, equity);
    if(!g_halted && equity <= g_peak * (1.0 - InpMaxDrawdown))
      {
-      ClosePosition("halt");
+      g_pending_exit = !ClosePosition("halt");
       g_halted = true;
      }
    if(g_day_start - equity >= g_day_start * InpDailyLossLimit)
@@ -228,28 +287,82 @@ void OnTick()
       g_daily_blocked = false;
      }
 
-   //--- at this bar's open: exit, then entry
+   //--- at this bar's open: exit, then entry (OnTick sends both and retries them)
    if(exiting)
-      ClosePosition("exit_signal");
+      g_pending_exit = true;
    if(!queued)
       return;
-   if(HasPosition())
-     { Skip(signal_time, direction, "position_open"); return; }
    if(now.day_of_week == 5 && now.hour >= 24 - InpFridayBlockHrs)
      { Skip(signal_time, direction, "weekend_block"); return; }
+   g_pending_dir = direction;
+   g_pending_signal = signal_time;
+   g_pending_sl = sl_distance;
+   g_pending_tp = tp_distance;
+  }
+
+//--- Records the prices of ticks inside a trading session (the only ones stops act on).
+void TrackQuote(const datetime bar_time)
+  {
+   if(!InTradeSession(TimeCurrent()))
+      return;
+   double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   int n = ArraySize(g_q_time);
+   if(n > 0 && g_q_time[n - 1] == bar_time)
+     {
+      g_q_bid_high[n - 1] = MathMax(g_q_bid_high[n - 1], bid);
+      g_q_bid_low[n - 1] = MathMin(g_q_bid_low[n - 1], bid);
+      g_q_ask_high[n - 1] = MathMax(g_q_ask_high[n - 1], ask);
+      g_q_ask_low[n - 1] = MathMin(g_q_ask_low[n - 1], ask);
+      return;
+     }
+   ArrayResize(g_q_time, n + 1, 4096);
+   ArrayResize(g_q_bid_open, n + 1, 4096);
+   ArrayResize(g_q_spread, n + 1, 4096);
+   ArrayResize(g_q_bid_high, n + 1, 4096);
+   ArrayResize(g_q_bid_low, n + 1, 4096);
+   ArrayResize(g_q_ask_high, n + 1, 4096);
+   ArrayResize(g_q_ask_low, n + 1, 4096);
+   g_q_time[n] = bar_time;
+   g_q_bid_open[n] = bid;
+   g_q_spread[n] = MathRound((ask - bid) / _Point);
+   g_q_bid_high[n] = bid;
+   g_q_bid_low[n] = bid;
+   g_q_ask_high[n] = ask;
+   g_q_ask_low[n] = ask;
+  }
+
+//--- Sends the queued entry. The first bar of the week can open before the session does
+//--- (retcode 10018): the entry stays queued and is retried until this bar ends.
+void TryEntry()
+  {
+   if(HasPosition())
+     {
+      Skip(g_pending_signal, g_pending_dir, "position_open");
+      g_pending_dir = 0;
+      return;
+     }
+   int direction = g_pending_dir;
    double price = direction > 0 ? SymbolInfoDouble(_Symbol, SYMBOL_ASK)
                                 : SymbolInfoDouble(_Symbol, SYMBOL_BID);
    string reason = "";
-   double lots = SizeLots(AccountInfoDouble(ACCOUNT_BALANCE), sl_distance, price, reason);
+   double lots = SizeLots(AccountInfoDouble(ACCOUNT_BALANCE), g_pending_sl, price, reason);
    if(lots <= 0.0)
-     { Skip(signal_time, direction, reason); return; }
+     {
+      Skip(g_pending_signal, direction, reason);
+      g_pending_dir = 0;
+      return;
+     }
    int digits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
-   double sl = NormalizeDouble(price - direction * sl_distance, digits);
-   double tp = NormalizeDouble(price + direction * tp_distance, digits);
+   double sl = NormalizeDouble(price - direction * g_pending_sl, digits);
+   double tp = NormalizeDouble(price + direction * g_pending_tp, digits);
    bool sent = direction > 0 ? g_trade.Buy(lots, _Symbol, price, sl, tp, "fxlab")
                              : g_trade.Sell(lots, _Symbol, price, sl, tp, "fxlab");
+   if(!sent && g_trade.ResultRetcode() == TRADE_RETCODE_MARKET_CLOSED)
+      return;
    if(!sent)
-      Skip(signal_time, direction, "order_failed_" + IntegerToString(g_trade.ResultRetcode()));
+      Skip(g_pending_signal, direction, "order_failed_" + IntegerToString(g_trade.ResultRetcode()));
+   g_pending_dir = 0;
   }
 
 //+------------------------------------------------------------------+
@@ -331,6 +444,23 @@ void WriteSkipped()
    FileWriteString(file, "signal_time,direction,reason\n");
    for(int i = 0; i < ArraySize(g_skipped); i++)
       FileWriteString(file, g_skipped[i] + "\n");
+   FileClose(file);
+  }
+
+void WriteQuotes()
+  {
+   int file = OpenCommon("quotes");
+   if(file == INVALID_HANDLE)
+      return;
+   FileWriteString(file, "time,bid_open,spread_open,bid_high,bid_low,ask_high,ask_low\n");
+   for(int i = 0; i < ArraySize(g_q_time); i++)
+      FileWriteString(file, IntegerToString((long)g_q_time[i]) + ","
+                      + DoubleToString(g_q_bid_open[i], 8) + ","
+                      + DoubleToString(g_q_spread[i], 0) + ","
+                      + DoubleToString(g_q_bid_high[i], 8) + ","
+                      + DoubleToString(g_q_bid_low[i], 8) + ","
+                      + DoubleToString(g_q_ask_high[i], 8) + ","
+                      + DoubleToString(g_q_ask_low[i], 8) + "\n");
    FileClose(file);
   }
 //+------------------------------------------------------------------+

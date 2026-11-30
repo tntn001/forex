@@ -49,9 +49,8 @@ def scenario(draw: st.DrawFn) -> tuple[pd.DataFrame, CostModel, BacktestConfig]:
 def check(result: BacktestResult, costs: CostModel, config: BacktestConfig) -> None:
     trades = result.trades
     assert abs(result.equity.iloc[-1] - (config.initial_capital + trades["net_pnl"].sum())) < 1e-9
-    assert np.allclose(
-        trades["net_pnl"], trades["gross_pnl"] - trades["commission"] + trades["swap"]
-    )
+    expected_net = trades["gross_pnl"] - trades["commission"] + trades["swap"]
+    assert np.allclose(trades["net_pnl"].to_numpy(float), expected_net.to_numpy(float))
     assert (trades["entry_time"] > trades["signal_time"]).all()
     assert (trades["exit_time"] >= trades["entry_time"]).all()
     assert (
@@ -63,7 +62,8 @@ def check(result: BacktestResult, costs: CostModel, config: BacktestConfig) -> N
     stops = trades[trades["exit_reason"] == "sl"]
     # RK-01: a plain stop loses at most the planned risk plus exit slippage.
     loss = (stops["commission"] - stops["gross_pnl"]).to_numpy(dtype=np.float64)
-    per_lot = slip * money_per_price_unit(EURUSD, 1.0)
+    # The SL is rounded to the quote's digits: up to half a point further away.
+    per_lot = (slip + EURUSD.point / 2) * money_per_price_unit(EURUSD, 1.0)
     allowed = (stops["risk_money"] + per_lot * stops["lots"]).to_numpy(dtype=np.float64)
     assert (loss <= allowed + 1e-9).all()
     if result.halted_at is not None:
@@ -88,4 +88,6 @@ def test_doubling_costs_never_helps(case: tuple[pd.DataFrame, CostModel, Backtes
     base = run_backtest(BARS, signals, EURUSD, costs, loose)
     stressed = run_backtest(BARS, signals, EURUSD, costs.stressed(2.0), loose)
     if list(base.trades["entry_time"]) == list(stressed.trades["entry_time"]):
-        assert stressed.equity.iloc[-1] <= base.equity.iloc[-1] + 1e-9
+        # SL/TP rounding to whole points can move each trade by up to one point either way.
+        rounding = len(base.trades) * EURUSD.point * money_per_price_unit(EURUSD, 1.0) * 0.01
+        assert stressed.equity.iloc[-1] <= base.equity.iloc[-1] + rounding + 1e-9

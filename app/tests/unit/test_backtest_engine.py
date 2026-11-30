@@ -67,11 +67,11 @@ def test_long_stop_loss_pays_spread_slippage_and_commission() -> None:
     assert trade["sl"] == pytest.approx(1.09903)
     assert trade["exit_price"] == pytest.approx(1.09901)
     assert trade["gross_pnl"] == pytest.approx(-1.02)
-    assert trade["commission"] == pytest.approx(0.07)
+    assert trade["commission"] == pytest.approx(0.08)  # 0.035 per side, rounded up
     assert trade["execution_cost"] == pytest.approx(0.05)
-    assert trade["net_pnl"] == pytest.approx(-1.09)
-    assert trade["risk_money"] == pytest.approx(1.07)
-    assert result.equity.iloc[-1] == pytest.approx(100 - 1.09)
+    assert trade["net_pnl"] == pytest.approx(-1.10)
+    assert trade["risk_money"] == pytest.approx(1.08)
+    assert result.equity.iloc[-1] == pytest.approx(100 - 1.10)
 
 
 def test_same_bar_stop_and_target_assumes_the_stop() -> None:
@@ -193,3 +193,30 @@ def test_inputs_are_validated() -> None:
     with pytest.raises(ValueError, match="no bars"):
         run_backtest(bars.iloc[:0], signals(0), EURUSD, FREE)
     assert bars[TIME].is_monotonic_increasing
+
+
+def test_order_prices_are_rounded_and_stops_inside_the_spread_refused() -> None:
+    trade = only_trade(run([FLAT, FLAT, FLAT], {0: (1, 0.00123456, 0.00234567)}))
+    assert trade["sl"] == pytest.approx(1.09877)
+    assert trade["tp"] == pytest.approx(1.10235)
+    costs = CostModel((15.0,) * 24, commission_per_lot_side=0.0, slippage_points=0.0)
+    result = run([FLAT] * 3, {0: (1, 0.0001, np.nan)}, costs=costs)
+    assert list(result.skipped["reason"]) == ["invalid_stops"]
+
+
+def test_tester_quotes_drive_the_short_side() -> None:
+    rows = [FLAT, FLAT, FLAT]
+    bars = ohlc_bars(rows, MONDAY)
+    quotes = pd.DataFrame(
+        {
+            "spread_points": [1.0, 1.0, 1.0],
+            "ask_high": [1.1002, 1.1012, 1.1002],
+            "ask_low": [1.0999, 1.0999, 1.0999],
+        }
+    )
+    sig = signals(3, {0: (-1, SL, np.nan)})
+    hit = run_backtest(bars, sig, EURUSD, FREE, quotes=quotes)
+    assert only_trade(hit)["exit_reason"] == "sl"  # the quoted Ask reached the stop
+    assert only_trade(run_backtest(bars, sig, EURUSD, FREE))["exit_reason"] == "end"
+    with pytest.raises(ValueError, match="quotes need"):
+        run_backtest(bars, sig, EURUSD, FREE, quotes=quotes.iloc[:2])

@@ -40,7 +40,7 @@ class StrategyExportReader:
 
     def clear(self, symbol: str, tag: str) -> None:
         """Remove earlier outputs so a failed run cannot be mistaken for a fresh one."""
-        for kind in ("trades", "skipped"):
+        for kind in ("trades", "skipped", "quotes"):
             self.path(kind, symbol, tag).unlink(missing_ok=True)
 
     def read_trades(self, symbol: str, tag: str) -> pd.DataFrame | None:
@@ -60,3 +60,22 @@ class StrategyExportReader:
         frame = pd.read_csv(path, dtype={"signal_time": "int64"})
         frame["signal_time"] = server_series_to_utc(pd.to_datetime(frame["signal_time"], unit="s"))
         return frame
+
+    def read_quotes(self, symbol: str, tag: str) -> pd.DataFrame | None:
+        """Per H1 bar, over the ticks the tester could trade on: the first Bid and its spread
+        (points), and the Bid and Ask extremes."""
+        path = self.path("quotes", symbol, tag)
+        if not path.is_file():
+            return None
+        frame = pd.read_csv(path, dtype={"time": "int64"})
+        return pd.DataFrame(
+            {
+                TIME: server_series_to_utc(pd.to_datetime(frame["time"], unit="s")),
+                "open": frame["bid_open"],
+                "high": frame["bid_high"],
+                "low": frame["bid_low"],
+                "spread_points": frame["spread_open"].astype("float64"),
+                "ask_high": frame["ask_high"],
+                "ask_low": frame["ask_low"],
+            }
+        )

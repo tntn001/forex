@@ -1,8 +1,10 @@
 """Strategy parity: Python backtest trades against the MQL5 EA in the Strategy Tester (G-4).
 
-A trade matches when both sides entered at the same bar time in the same direction; its exit
-matches when the exit times are equal too. G-4 passes when at least 95% of trades match on
-entry and on exit, and the total net PnL differs by at most 5%.
+A trade matches when both sides entered in the same H1 bar in the same direction; its exit
+matches when both left in the same bar too. The EA reports fill times (a stop inside the bar,
+or the first tick after the session opens), so its times are floored to the bar.
+G-4 passes when at least 95% of trades match on entry and on exit, and the total net PnL
+differs by at most 5%.
 """
 
 from __future__ import annotations
@@ -64,11 +66,18 @@ class StrategyParityReport:
         )
 
 
+def _by_bar(trades: pd.DataFrame) -> pd.DataFrame:
+    frame = trades[["entry_time", "direction", "exit_time", "net_pnl"]]
+    return frame.assign(
+        entry_time=pd.to_datetime(frame["entry_time"], utc=True).dt.floor("h"),
+        exit_time=pd.to_datetime(frame["exit_time"], utc=True).dt.floor("h"),
+    )
+
+
 def compare_trades(symbol: str, python: pd.DataFrame, ea: pd.DataFrame) -> StrategyParityReport:
     """``python``: engine trades; ``ea``: EA export with EA_TRADE_COLUMNS, UTC times."""
     keys = ["entry_time", "direction"]
-    left = python[[*keys, "exit_time", "net_pnl"]]
-    right = ea[[*keys, "exit_time", "net_pnl"]]
+    left, right = _by_bar(python), _by_bar(ea)
     joined = left.merge(right, on=keys, how="outer", suffixes=("_py", "_ea"), indicator=True)
     both = joined["_merge"] == "both"
     same_exit = both & (joined["exit_time_py"] == joined["exit_time_ea"])

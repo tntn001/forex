@@ -18,7 +18,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from fxlab.backtest.costs import CostModel, money_per_price_unit
+from fxlab.backtest.costs import CostModel, commission_money, money_per_price_unit
 from fxlab.backtest.sizing import position_size
 from fxlab.domain.server_time import utc_series_to_server
 from fxlab.domain.symbols import SymbolSpec
@@ -32,6 +32,7 @@ SIGNAL_DTYPES = {
     "exit": "bool",  # close any open position at the next open
 }
 _FRIDAY = 4
+QUOTE_COLUMNS = ("spread_points", "ask_high", "ask_low")
 _NO_SLIP_EXITS = frozenset({"tp", "tp_gap"})  # limit fills: no adverse slippage
 _LAST_WEEKDAY = 4  # Monday = 0 ... Friday = 4: nights after these days pay swap
 
@@ -98,13 +99,15 @@ def _validate_signals(bars: pd.DataFrame, signals: pd.DataFrame) -> None:
 
 
 class _Engine:
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the whole simulation input
         self,
         bars: pd.DataFrame,
         signals: pd.DataFrame,
         spec: SymbolSpec,
         costs: CostModel,
         config: BacktestConfig,
+        *,
+        quotes: pd.DataFrame | None,
     ) -> None:
         self.spec, self.costs, self.config = spec, costs, config
         times = bars[TIME]
@@ -117,9 +120,18 @@ class _Engine:
         self.high: list[float] = bars["high"].tolist()
         self.low: list[float] = bars["low"].tolist()
         self.close: list[float] = bars["close"].tolist()
-        hours = times.dt.hour.to_numpy()
-        spread_by_hour = np.asarray(costs.spread_points_by_hour) * spec.point
-        self.spread: list[float] = spread_by_hour[hours].tolist()
+        if quotes is None:
+            hours = times.dt.hour.to_numpy()
+            spread = (np.asarray(costs.spread_points_by_hour) * spec.point)[hours]
+            ask_high = bars["high"].to_numpy() + spread
+            ask_low = bars["low"].to_numpy() + spread
+        else:
+            spread = quotes["spread_points"].to_numpy(dtype=np.float64) * spec.point
+            ask_high = quotes["ask_high"].to_numpy(dtype=np.float64)
+            ask_low = quotes["ask_low"].to_numpy(dtype=np.float64)
+        self.spread: list[float] = spread.tolist()  # at the bar's open
+        self.ask_high: list[float] = ask_high.tolist()
+        self.ask_low: list[float] = ask_low.tolist()
         self.slip = costs.slippage_points * spec.point
         self.direction: list[int] = signals["direction"].astype(int).tolist()
         self.sl_distance: list[float] = signals["sl_distance"].astype(float).tolist()
@@ -170,7 +182,16 @@ class _Engine:
             self._skip(signal_bar, sizing.rejected)
             return
         sl_dist, tp_dist = self.sl_distance[signal_bar], self.tp_distance[signal_bar]
-        commission = sizing.lots * self.costs.commission_per_lot_side
+        # Order prices are rounded to the quote's digits, as the EA must send them.
+        digits = self.spec.digits
+        sl = round(fill - direction * sl_dist, digits)
+        tp = round(fill + direction * tp_dist, digits) if math.isfinite(tp_dist) else math.nan
+        # The server refuses a stop on the wrong side of the current quote (retcode 10016).
+        stops_gap = self.spec.stops_level * self.spec.point
+        if (sl >= o - stops_gap) if direction == LONG else (sl <= o + spread + stops_gap):
+            self._skip(signal_bar, "invalid_stops")
+            return
+        commission = commission_money(sizing.lots, self.costs.commission_per_lot_side)
         paid = (spread if direction == LONG else 0.0) + self.slip
         self.balance -= commission
         self.position = _Position(
@@ -180,8 +201,8 @@ class _Engine:
             entry_time=self.time[i],
             entry_price=fill,
             lots=sizing.lots,
-            sl=fill - direction * sl_dist,
-            tp=fill + direction * tp_dist if math.isfinite(tp_dist) else math.nan,
+            sl=sl,
+            tp=tp,
             risk_money=sizing.risk_money,
             commission=commission,
             execution_cost=paid * self._value(fill) * sizing.lots,
@@ -190,7 +211,7 @@ class _Engine:
     def _close(self, i: int, price: float, reason: str, *, ambiguous: bool = False) -> None:
         pos = self.position
         assert pos is not None  # noqa: S101
-        exit_commission = pos.lots * self.costs.commission_per_lot_side
+        exit_commission = commission_money(pos.lots, self.costs.commission_per_lot_side)
         paid = (self.spread[i] if pos.direction == SHORT else 0.0) + (
             0.0 if reason in _NO_SLIP_EXITS else self.slip
         )
@@ -254,7 +275,7 @@ class _Engine:
             elif has_tp and hi >= pos.tp:
                 self._close(i, pos.tp, "tp")
         else:
-            o, hi, lo = self.open[i] + spread, self.high[i] + spread, self.low[i] + spread
+            o, hi, lo = self.open[i] + spread, self.ask_high[i], self.ask_low[i]
             if i > pos.entry_bar and o >= pos.sl:
                 self._close(i, o + self.slip, "sl_gap")
             elif i > pos.entry_bar and has_tp and o <= pos.tp:
@@ -376,15 +397,25 @@ TRADE_COLUMNS = [
 ]
 
 
-def run_backtest(
+def run_backtest(  # noqa: PLR0913 - quotes is the optional parity input
     bars: pd.DataFrame,
     signals: pd.DataFrame,
     spec: SymbolSpec,
     costs: CostModel,
     config: BacktestConfig | None = None,
+    *,
+    quotes: pd.DataFrame | None = None,
 ) -> BacktestResult:
+    """``quotes`` (optional, one row per bar): ``spread_points`` at the bar's open and the
+    bar's ``ask_high`` / ``ask_low``, as the Strategy Tester saw them; they replace the hourly
+    spread profile (used for the G-4 parity run, where both sides must see the same prices).
+    """
     validate_bars(bars)
     _validate_signals(bars, signals)
     if bars.empty:
         raise ValueError("no bars to backtest")
-    return _Engine(bars, signals, spec, costs, config or BacktestConfig()).run()
+    if quotes is not None and (
+        len(quotes) != len(bars) or quotes[list(QUOTE_COLUMNS)].isna().any().any()
+    ):
+        raise ValueError(f"quotes need {QUOTE_COLUMNS} for every bar")
+    return _Engine(bars, signals, spec, costs, config or BacktestConfig(), quotes=quotes).run()
