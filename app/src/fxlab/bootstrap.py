@@ -11,13 +11,14 @@ from sqlalchemy import Engine
 from fxlab.config import Settings, load_settings
 from fxlab.infra.code_version import CodeVersion, get_code_version
 from fxlab.infra.logs import configure_logging
-from fxlab.infra.mt5.exports import IndicatorExportReader
+from fxlab.infra.mt5.exports import IndicatorExportReader, StrategyExportReader
 from fxlab.infra.storage.db import create_sqlite_engine
 from fxlab.infra.storage.market_repository import SqlMarketDataRepository
 from fxlab.infra.storage.migrate import current_revision, upgrade_to_head
 from fxlab.infra.storage.parquet import ParquetBarStore, ParquetSnapshotStore
 from fxlab.services.indicator_parity import IndicatorParityService
 from fxlab.services.market_data import MarketDataService
+from fxlab.services.strategy_parity import StrategyParityService
 
 log = logging.getLogger(__name__)
 
@@ -77,4 +78,21 @@ def indicator_parity_service(ctx: AppContext) -> IndicatorParityService:
         bars=ParquetBarStore(ctx.settings.paths.market_data_dir),
         exports=IndicatorExportReader(ctx.settings.mt5.common_files_dir),
         symbols=ctx.settings.data.symbols,
+    )
+
+
+def strategy_parity_service(ctx: AppContext, *, launch: bool) -> StrategyParityService:
+    """``launch``: also wire the Strategy Tester (finds the MT5 install on disk)."""
+    from fxlab.infra.tester.runner import StrategyTester, find_terminal  # noqa: PLC0415
+
+    mt5 = ctx.settings.mt5
+    tester = None
+    if launch:
+        terminals_root = mt5.common_files_dir.parent.parent  # .../MetaQuotes/Terminal
+        tester = StrategyTester(find_terminal(mt5.terminal_path, terminals_root))
+    return StrategyParityService(
+        bars=ParquetBarStore(ctx.settings.paths.market_data_dir),
+        repository=SqlMarketDataRepository(ctx.engine),
+        exports=StrategyExportReader(mt5.common_files_dir),
+        tester=tester,
     )

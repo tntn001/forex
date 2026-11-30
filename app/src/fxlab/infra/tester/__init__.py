@@ -1,1 +1,1 @@
-"""Command line control of the MT5 Strategy Tester."""
+"""MT5 Strategy Tester control from the command line."""

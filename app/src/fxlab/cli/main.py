@@ -10,12 +10,14 @@ from pathlib import Path
 
 import fxlab
 from fxlab import bootstrap
+from fxlab.backtest.parity import MAX_PNL_DIFF, MIN_MATCH
 from fxlab.config import CONFIG_ENV_VAR, ConfigError
 from fxlab.domain.server_time import server_utc_offset
 from fxlab.indicators.parity import TOLERANCE
 from fxlab.marketdata.ports import GatewayError
 from fxlab.services.indicator_parity import ParityError
 from fxlab.services.market_data import MarketDataError, MarketDataService
+from fxlab.services.strategy_parity import StrategyParityError
 
 # A handler returns the process exit code.
 Handler = Callable[[bootstrap.AppContext, argparse.Namespace], int]
@@ -222,6 +224,49 @@ def _parity_indicators(ctx: bootstrap.AppContext, args: argparse.Namespace) -> i
     return 0 if passed else 1
 
 
+def _parity_strategy(ctx: bootstrap.AppContext, args: argparse.Namespace) -> int:
+    service = bootstrap.strategy_parity_service(ctx, launch=not args.no_run)
+    result = service.run(args.symbol, args.start, args.end, launch=not args.no_run)
+    report = result.report
+    print(
+        f"{report.symbol}  {'PASS' if report.passed else 'FAIL'}  (G-4: entries and exits "
+        f">= {MIN_MATCH:.0%}, PnL difference <= {MAX_PNL_DIFF:.0%})"
+    )
+    _print_rows(
+        {
+            "trades python / EA": f"{report.python_trades} / {report.ea_trades}",
+            "entries matched": f"{report.matched_entries} ({report.entry_match:.1%})",
+            "exits matched": f"{report.matched_exits} ({report.exit_match:.1%})",
+            "net PnL python / EA": f"{report.python_pnl:.2f} / {report.ea_pnl:.2f} USD",
+            "PnL difference": f"{report.pnl_diff:.1%}",
+            "skipped python": str(result.python_skipped or "-"),
+            "skipped EA": str(result.ea_skipped or "-"),
+        }
+    )
+    if not report.mismatches.empty:
+        print("\nTrades that differ (times UTC):")
+        mismatches = report.mismatches
+        times = {
+            c: mismatches[c].dt.strftime("%Y-%m-%d %H:%M Z").fillna("-")
+            for c in ("entry_time", "exit_time_py", "exit_time_ea")
+        }
+        _print_table(
+            ("entry", "dir", "exit python", "exit EA", "pnl python", "pnl EA"),
+            list(
+                zip(
+                    times["entry_time"],
+                    mismatches["direction"],
+                    times["exit_time_py"],
+                    times["exit_time_ea"],
+                    mismatches["net_pnl_py"].round(2),
+                    mismatches["net_pnl_ea"].round(2),
+                    strict=True,
+                )
+            ),
+        )
+    return 0 if report.passed else 1
+
+
 # ---------------------------------------------------------------------- parser
 
 
@@ -282,6 +327,31 @@ def _build_parser() -> argparse.ArgumentParser:
         parents=[symbols],
         help="compare Python indicators with the FxLabExportIndicators export (FR-25)",
     ).set_defaults(handler=_parity_indicators)
+    strategy = parity_cmds.add_parser(
+        "strategy",
+        help="run FxLabSpikeEA in the MT5 Strategy Tester and compare with Python (G-4)",
+    )
+    strategy.add_argument("-s", "--symbol", required=True, help="symbol, e.g. EURUSD")
+    strategy.add_argument(
+        "--from",
+        dest="start",
+        type=date.fromisoformat,
+        required=True,
+        help="first day (YYYY-MM-DD, server time, as in the tester)",
+    )
+    strategy.add_argument(
+        "--to",
+        dest="end",
+        type=date.fromisoformat,
+        required=True,
+        help="end day, exclusive (YYYY-MM-DD, server time)",
+    )
+    strategy.add_argument(
+        "--no-run",
+        action="store_true",
+        help="compare the existing EA export instead of launching the tester",
+    )
+    strategy.set_defaults(handler=_parity_strategy)
     return parser
 
 
@@ -294,7 +364,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         code: int = args.handler(ctx, args)
-    except (GatewayError, MarketDataError, ParityError) as exc:
+    except (GatewayError, MarketDataError, ParityError, StrategyParityError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:

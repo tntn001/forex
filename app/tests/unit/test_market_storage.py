@@ -116,6 +116,10 @@ def test_spread_profile_rows(engine: Engine) -> None:
     repo.add_spread_profile("EURUSD", utc(2026, 1, 2), utc(2026, 1, 1), utc(2026, 1, 2), hours)
     with engine.connect() as conn:
         assert conn.exec_driver_sql("select count(*) from spread_profiles").scalar() == 24
+    newer = [replace(h, mean_points=2.0) for h in hours]
+    repo.add_spread_profile("EURUSD", utc(2026, 2, 2), utc(2026, 2, 1), utc(2026, 2, 2), newer)
+    assert repo.latest_spread_profile("EURUSD") == newer
+    assert repo.latest_spread_profile("GBPUSD") == []
 
 
 def test_naive_datetime_rejected(engine: Engine) -> None:

@@ -3,11 +3,13 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 import fxlab
 from fakes import FakeGateway, bump, mt5_like_export, trading_bars, utc, write_csv
 from fxlab import bootstrap
+from fxlab.backtest.parity import compare_trades
 from fxlab.cli.main import main
 from fxlab.config import DataSettings
 from fxlab.infra.mt5.exports import IndicatorExportReader
@@ -15,6 +17,7 @@ from fxlab.infra.storage.market_repository import SqlMarketDataRepository
 from fxlab.infra.storage.migrate import head_revision
 from fxlab.infra.storage.parquet import ParquetBarStore, ParquetSnapshotStore
 from fxlab.services.market_data import MarketDataService
+from fxlab.services.strategy_parity import StrategyParityResult
 
 
 def test_info_creates_database_and_reports_revision(
@@ -132,3 +135,38 @@ def test_parity_indicators(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     write_csv(export, IndicatorExportReader(common).path("EURUSD"))
     assert run(config, "parity", "indicators") == 1
     assert "MISMATCH" in capsys.readouterr().out
+
+
+def test_parity_strategy_reports_missing_inputs(
+    config_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["--config", str(config_file), "parity", "strategy", "-s", "EURUSD"]
+    assert main([*args, "--from", "2024-01-01", "--to", "2024-02-01", "--no-run"]) == 1
+    assert "no symbol terms for EURUSD" in capsys.readouterr().err
+
+
+def test_parity_strategy_prints_the_comparison(
+    config_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    trades = pd.DataFrame(
+        {
+            "entry_time": [pd.Timestamp(utc(2024, 1, 2, 3)), pd.Timestamp(utc(2024, 1, 3, 3))],
+            "direction": [1, -1],
+            "exit_time": [pd.Timestamp(utc(2024, 1, 2, 9)), pd.Timestamp(utc(2024, 1, 3, 5))],
+            "net_pnl": [2.0, -1.0],
+        }
+    )
+    report = compare_trades("EURUSD", trades, trades.iloc[:1])
+
+    class Stub:
+        def run(self, *args: object, **kwargs: object) -> StrategyParityResult:
+            return StrategyParityResult(report=report, ea_skipped={"risk_too_high": 2})
+
+    monkeypatch.setattr(bootstrap, "strategy_parity_service", lambda ctx, launch: Stub())
+    argv = ["--config", str(config_file), "parity", "strategy", "-s", "EURUSD"]
+    assert main([*argv, "--from", "2024-01-01", "--to", "2024-02-01"]) == 1
+    out = capsys.readouterr().out
+    assert "EURUSD  FAIL" in out
+    assert "2 / 1" in out
+    assert "2024-01-03 03:00 Z" in out
+    assert "risk_too_high" in out

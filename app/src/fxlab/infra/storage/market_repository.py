@@ -110,3 +110,22 @@ class SqlMarketDataRepository:
                     for h in hours
                 ],
             )
+
+    def latest_spread_profile(self, symbol: str) -> list[SpreadHourStats]:
+        """The most recent spread profile of ``symbol``, by UTC hour; empty if none."""
+        latest = (
+            select(spread_profiles.c.computed_at)
+            .where(spread_profiles.c.symbol == symbol)
+            .order_by(spread_profiles.c.computed_at.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        names = [f.name for f in fields(SpreadHourStats)]
+        query = (
+            select(*(spread_profiles.c[name] for name in names))
+            .where(spread_profiles.c.symbol == symbol, spread_profiles.c.computed_at == latest)
+            .order_by(spread_profiles.c.hour_utc)
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(query).mappings().all()
+        return [SpreadHourStats(**row) for row in rows]

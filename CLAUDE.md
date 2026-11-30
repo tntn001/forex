@@ -8,6 +8,10 @@ Requirements: `docs/01_Technical_Requirements_MVP.md` (source of truth; mileston
 - Indicator parity (M2): `.\tools\install-mql5-tools.ps1` (repo root) (copies + compiles MQL5 scripts), the owner runs
   Scripts/FxLab/FxLabExportIndicators in MT5, then `uv run fxlab parity indicators`
 - Checks, all must pass before a commit: `./check.ps1` from the repo root (format, lint, mypy, import rules, tests).
+- Strategy parity (M4, G-4): `.	ools\install-mql5-tools.ps1` also compiles ea/Experts/FxLab; the owner
+  closes MT5, then `uv run fxlab parity strategy -s EURUSD --from YYYY-MM-DD --to YYYY-MM-DD`
+  (launches the Strategy Tester, which shuts MT5 down when done; `--no-run` reuses the last export).
+  FxLabSpikeEA must refuse to start outside the Strategy Tester.
 - Backtest golden (M3): `tests/golden/expected/*.json` changes only after review; accept with
   `$env:FXLAB_UPDATE_GOLDEN = "1"; uv run pytest tests/golden`.
 - New migration: `uv run alembic revision -m "..."` (files in `src/fxlab/infra/storage/migrations/versions`)

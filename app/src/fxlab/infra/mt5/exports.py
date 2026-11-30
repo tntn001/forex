@@ -27,3 +27,36 @@ class IndicatorExportReader:
         frame = pd.read_csv(path, dtype={TIME: "int64"})
         frame[TIME] = server_series_to_utc(pd.to_datetime(frame[TIME], unit="s"))
         return frame
+
+
+class StrategyExportReader:
+    """Reads the trade and skipped-signal files FxLabSpikeEA writes in the Strategy Tester."""
+
+    def __init__(self, common_files_dir: Path) -> None:
+        self._dir = common_files_dir / PARITY_DIR
+
+    def path(self, kind: str, symbol: str, tag: str) -> Path:
+        return self._dir / f"ea_{kind}_{symbol}_{tag}.csv"
+
+    def clear(self, symbol: str, tag: str) -> None:
+        """Remove earlier outputs so a failed run cannot be mistaken for a fresh one."""
+        for kind in ("trades", "skipped"):
+            self.path(kind, symbol, tag).unlink(missing_ok=True)
+
+    def read_trades(self, symbol: str, tag: str) -> pd.DataFrame | None:
+        path = self.path("trades", symbol, tag)
+        if not path.is_file():
+            return None
+        frame = pd.read_csv(path, dtype={"entry_time": "int64", "exit_time": "int64"})
+        for column in ("entry_time", "exit_time"):
+            frame[column] = server_series_to_utc(pd.to_datetime(frame[column], unit="s"))
+        frame["net_pnl"] = frame["profit"] + frame["commission"] + frame["swap"]
+        return frame
+
+    def read_skipped(self, symbol: str, tag: str) -> pd.DataFrame | None:
+        path = self.path("skipped", symbol, tag)
+        if not path.is_file():
+            return None
+        frame = pd.read_csv(path, dtype={"signal_time": "int64"})
+        frame["signal_time"] = server_series_to_utc(pd.to_datetime(frame["signal_time"], unit="s"))
+        return frame
