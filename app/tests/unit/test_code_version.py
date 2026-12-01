@@ -24,3 +24,13 @@ def test_outside_git_repo(tmp_path: Path) -> None:
 def test_without_git_executable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("fxlab.infra.code_version.shutil.which", lambda _name: None)
     assert get_code_version().commit is None
+
+
+def test_packaged_release_reads_its_build_info(tmp_path: Path) -> None:
+    info = tmp_path / "build_info.json"
+    info.write_text('{"commit": "' + "b" * 40 + '", "dirty": false}', encoding="utf-8")
+    version = get_code_version(tmp_path, build_info=info)
+    assert (version.commit, version.dirty) == ("b" * 40, False)
+    info.write_text("not json", encoding="utf-8")
+    assert get_code_version(tmp_path, build_info=info).commit is None
+    assert get_code_version(tmp_path, build_info=tmp_path / "missing.json").commit is None

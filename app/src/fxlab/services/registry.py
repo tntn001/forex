@@ -31,8 +31,10 @@ from fxlab.export.package import (
 )
 from fxlab.marketdata.ports import SnapshotRecord
 from fxlab.registry.gates import (
+    DemoEvidence,
     GateResult,
     GateThresholds,
+    gate_demo_forward,
     gate_holdout,
     gate_parity,
     gate_static,
@@ -45,6 +47,7 @@ from fxlab.registry.lifecycle import (
     State,
     TransitionError,
     check_transition,
+    is_human_only,
 )
 from fxlab.registry.versions import (
     EA_MIN_VERSION,
@@ -145,6 +148,7 @@ class SnapshotLookup(Protocol):
 
 
 ParityRunner = Callable[[StrategyVersion, date, date, bool], StrategyParityResult]
+DemoSource = Callable[[StrategyVersion], DemoEvidence]
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +168,7 @@ class RegistryService:
         *,
         code_version: str,
         parity: ParityRunner | None = None,
+        demo: DemoSource | None = None,
         thresholds: GateThresholds | None = None,
         config: BacktestConfig | None = None,
         commission_per_lot_side: float = DEFAULT_COMMISSION_PER_LOT_SIDE,
@@ -175,6 +180,7 @@ class RegistryService:
         self._snapshots = snapshots
         self._code_version = code_version
         self._parity = parity
+        self._demo = demo
         self._thresholds = thresholds or GateThresholds()
         self._config = config or BacktestConfig()
         self._commission = commission_per_lot_side
@@ -258,7 +264,7 @@ class RegistryService:
         elif gate is Gate.G4:
             result = self._parity_gate(version, launch=launch, period=period)
         else:
-            raise RegistryError(f"{gate} is evaluated from the demo account (M8), not here")
+            result = self._demo_gate(version)
         now = self._clock()
         stored = StoredGate(
             gate=gate,
@@ -378,6 +384,15 @@ class RegistryService:
         }
         return GateResult(result.gate, result.checks, details)
 
+    def _demo_gate(self, version: StrategyVersion) -> GateResult:
+        if version.state is not State.DEMO_FORWARD:
+            raise RegistryError(
+                f"G-5 judges a DemoForward version; #{version.id} is {version.state}"
+            )
+        if self._demo is None:
+            raise RegistryError("shadow tracking is not configured")
+        return gate_demo_forward(self._demo(version), self._thresholds)
+
     # ------------------------------------------------------------------ lifecycle
 
     def transition(
@@ -390,21 +405,23 @@ class RegistryService:
         reason: str | None = None,
     ) -> StrategyVersion:
         version = self.version(version_id)
-        passed = frozenset(g for g, r in self._latest(version_id).items() if r.passed)
+        latest = self._latest(version_id)
+        passed = frozenset(g for g, r in latest.items() if r.passed)
         check_transition(version.state, target, channel=channel, reason=reason, passed_gates=passed)
         now = self._clock()
         changes = [(version.id, version.state, target)]
-        audit = [
-            AuditEntry(
-                now,
-                actor,
-                channel,
-                "state_changed",
-                version.id,
-                reason,
-                {"from": version.state.value, "to": target.value},
-            )
-        ]
+        details: dict[str, Any] = {"from": version.state.value, "to": target.value}
+        if is_human_only(target):  # FR-72: the metrics the person saw when signing off
+            details["gates"] = {
+                gate.value: {
+                    "passed": r.passed,
+                    "evaluated_at": r.evaluated_at.isoformat(),
+                    "override_reason": r.override_reason,
+                    "checks": r.checks,
+                }
+                for gate, r in sorted(latest.items())
+            }
+        audit = [AuditEntry(now, actor, channel, "state_changed", version.id, reason, details)]
         if target is State.LIVE:  # Q9: one live strategy per symbol
             for other in self._live_on(version.symbol, exclude=version.id):
                 changes.append((other.id, State.LIVE, State.SUSPENDED))

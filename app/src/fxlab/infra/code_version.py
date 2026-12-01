@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 import fxlab
+
+BUILD_INFO_NAME = "build_info.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,8 +42,23 @@ def _git(repo: Path, *args: str) -> str | None:
     return result.stdout.strip()
 
 
-def get_code_version(repo: Path | None = None) -> CodeVersion:
-    repo = repo or Path(fxlab.__file__).resolve().parent
+def _build_info(path: Path) -> CodeVersion | None:
+    """The commit a release build was made from (written by tools/build-release.ps1)."""
+    try:
+        info = json.loads(path.read_text(encoding="utf-8-sig"))  # PowerShell 5 writes a BOM
+        return CodeVersion(fxlab.__version__, str(info["commit"]), bool(info["dirty"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def get_code_version(repo: Path | None = None, build_info: Path | None = None) -> CodeVersion:
+    """From git in a source checkout; from ``build_info.json`` in a packaged release."""
+    package_dir = Path(fxlab.__file__).resolve().parent
+    repo = repo or package_dir
     commit = _git(repo, "rev-parse", "HEAD")
+    if commit is None:
+        built = _build_info(build_info or package_dir / BUILD_INFO_NAME)
+        if built is not None:
+            return built
     dirty = bool(_git(repo, "status", "--porcelain")) if commit else False
     return CodeVersion(package=fxlab.__version__, commit=commit, dirty=dirty)

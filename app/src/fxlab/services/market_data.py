@@ -66,6 +66,19 @@ class SpreadProfile:
     hours: list[SpreadHourStats]
 
 
+def stored_range(bars: BarStore, symbol: str) -> StoredRange:
+    """Bar count and first/last bar of the stored H1 history of ``symbol``."""
+    frame = bars.read(symbol)
+    if frame.empty:
+        return StoredRange(symbol, 0, None, None)
+    return StoredRange(
+        symbol=symbol,
+        bars=len(frame),
+        first_bar=frame[TIME].iloc[0].to_pydatetime(),
+        last_bar=frame[TIME].iloc[-1].to_pydatetime(),
+    )
+
+
 class MarketDataService:
     def __init__(  # noqa: PLR0913, PLR0917 - explicit dependencies, wired once in bootstrap
         self,
@@ -145,15 +158,7 @@ class MarketDataService:
         )
 
     def stored_range(self, symbol: str) -> StoredRange:
-        frame = self._bars.read(symbol)
-        if frame.empty:
-            return StoredRange(symbol, 0, None, None)
-        return StoredRange(
-            symbol=symbol,
-            bars=len(frame),
-            first_bar=frame[TIME].iloc[0].to_pydatetime(),
-            last_bar=frame[TIME].iloc[-1].to_pydatetime(),
-        )
+        return stored_range(self._bars, symbol)
 
     def status(self, symbols: Sequence[str] | None = None) -> list[StoredRange]:
         return [self.stored_range(symbol) for symbol in self._symbols(symbols)]

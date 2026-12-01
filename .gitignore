@@ -32,3 +32,7 @@ Thumbs.db
 .DS_Store
 .vscode/
 .idea/
+
+# Release build (M10)
+app/src/fxlab/build_info.json
+release/

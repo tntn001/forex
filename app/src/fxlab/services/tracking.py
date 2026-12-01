@@ -23,6 +23,7 @@ from fxlab.backtest.costs import DEFAULT_COMMISSION_PER_LOT_SIDE
 from fxlab.backtest.engine import BacktestConfig
 from fxlab.domain.server_time import server_series_to_utc
 from fxlab.marketdata.bars import TIME
+from fxlab.registry.gates import DemoEvidence
 from fxlab.registry.lifecycle import Channel, State
 from fxlab.registry.versions import StrategyVersion
 from fxlab.rules.families import FAMILIES
@@ -49,6 +50,8 @@ log = logging.getLogger(__name__)
 
 # FR-50: candidates (G-4 passed), demo and live versions are tracked without being added.
 TRACKED_STATES = frozenset({State.PARITY_PASSED, State.DEMO_FORWARD, State.APPROVED, State.LIVE})
+# G-5 "no RK breach": the drawdown halt (RK-03) and a position the EA could not close.
+CRITICAL_EA_EVENTS = frozenset({"halted", "close_failed"})
 CLOSE_DELAY = timedelta(seconds=90)  # after the hour: the bar is closed and stored (FR-03)
 PAPER_COLUMNS = [
     "signal_time", "entry_time", "exit_time", "direction", "lots", "entry_price", "exit_price",
@@ -221,7 +224,9 @@ class TrackingService:
             raise TrackingError(f"no strategy version {version_id}")
         return version
 
-    def add(self, version_id: int, *, actor: str, reason: str) -> TrackedVersion:
+    def add(
+        self, version_id: int, *, actor: str, reason: str, channel: Channel = Channel.CLI
+    ) -> TrackedVersion:
         """Track a version outside the tracked states (shadow only: no state changes)."""
         version = self._version(version_id)
         if not reason.strip():
@@ -235,7 +240,7 @@ class TrackingService:
             AuditEntry(
                 self._clock(),
                 actor,
-                Channel.CLI,
+                channel,
                 "tracking_added",
                 version_id,
                 reason,
@@ -433,6 +438,35 @@ class TrackingService:
 
     def paper(self, version_id: int) -> pd.DataFrame:
         return self._store.paper(version_id)
+
+    def journal(self, version_id: int) -> pd.DataFrame:
+        """The imported EA journal lines of a tracked version."""
+        for version, tracked in self.tracked():
+            if version.id == version_id:
+                return self._store.journal(tracked.journal_stem)
+        raise TrackingError(f"version #{version_id} is not tracked")
+
+    def demo_evidence(self, version_id: int) -> DemoEvidence:
+        """G-5 input: the tracked version's EA record on the demo account (section 9)."""
+        status = self.status(version_id)
+        rec, exp, record = status.reconciliation, status.expected, status.record
+        journal = self._store.journal(status.tracked.journal_stem)
+        journal = journal[journal["time"] >= pd.Timestamp(status.tracked.started_at)]
+        weeks = 0.0 if rec.since is None else (self._clock() - rec.since) / timedelta(weeks=1)
+        return DemoEvidence(
+            since=rec.since.isoformat() if rec.since else None,
+            weeks=weeks,
+            ea_trades=rec.matched + rec.ea_only,
+            paper_trades=status.paper_trades,
+            expectancy_r=record.expectancy_r,
+            win_rate=record.win_rate,
+            max_drawdown_pct=record.max_drawdown_pct,
+            expectancy_band_low=exp.expectancy_r.low if exp else None,
+            win_rate_band_low=exp.win_rate.low if exp else None,
+            drawdown_limit_pct=exp.max_drawdown_pct if exp else None,
+            unreconciled=rec.paper_only + rec.ea_only + rec.exit_mismatches,
+            critical_events=int(journal["event"].isin(list(CRITICAL_EA_EVENTS)).sum()),
+        )
 
     def alerts(self, *, open_only: bool = True) -> list[StoredAlert]:
         return self._store.alerts(open_only=open_only)

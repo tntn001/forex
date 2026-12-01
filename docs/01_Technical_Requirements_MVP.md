@@ -1,9 +1,9 @@
 # Tài liệu Yêu cầu Kỹ thuật & Kiến trúc — MVP
 
 **Dự án:** Hệ thống nghiên cứu, kiểm định và xuất chiến thuật Forex sang Expert Advisor (MT5)
-**Phiên bản tài liệu:** 0.8 (bản nháp để review)
-**Ngày:** 2026-11-30
-**Trạng thái:** Đã chốt Q1–Q3, Q15, đòn bẩy. Đã chốt rủi ro 2,5%/lệnh. Chờ các câu hỏi mở còn lại tại mục 14
+**Phiên bản tài liệu:** 0.9 (bản nháp để review)
+**Ngày:** 2026-12-01
+**Trạng thái:** Đã chốt Q1–Q3, Q15, đòn bẩy. Đã chốt rủi ro 2,5%/lệnh. Đã chốt Q12, Q13 (2026-12-01). Chờ các câu hỏi mở còn lại tại mục 14
 
 ---
 
@@ -254,7 +254,7 @@ Lý do tham khảo khi so sánh các mức:
 | Logging | `logging` chuẩn, format JSON, xoay file | |
 | Test | pytest, hypothesis (property-based), pytest-cov | |
 | Chất lượng code | ruff, mypy (strict cho lõi), pre-commit | |
-| Đóng gói | PyInstaller (bản phát hành) **[CẦN CHỐT, mục 14]** | |
+| Đóng gói | PyInstaller (thư mục) + bộ cài Inno Setup **[ĐÃ CHỐT 2026-12-01, Q12]** | Build trên Windows, không build chéo |
 | EA | MQL5, thư viện chuẩn `Trade\Trade.mqh` | |
 
 ---
@@ -397,7 +397,7 @@ Tất cả chỉ số tính **sau chi phí**.
 | FR-95 | Tracking: paper vs kỳ vọng, đối soát journal EA. | P0 |
 | FR-96 | Cài đặt: danh sách cặp, tham số chi phí, ngưỡng cổng duyệt, lịch job, đường dẫn terminal. | P0 |
 | FR-97 | Mọi tác vụ dài chạy nền, UI không bao giờ bị treo. | P0 |
-| FR-98 | Ngôn ngữ giao diện **[CẦN CHỐT]**. | P0 |
+| FR-98 | Ngôn ngữ giao diện: **tiếng Anh [ĐÃ CHỐT 2026-12-01]**, thống nhất với CLI, log và báo cáo. | P0 |
 
 ### 5.12 CLI
 | Mã | Yêu cầu | Ưu tiên |
@@ -648,8 +648,8 @@ Sắp xếp theo mức ảnh hưởng tới thiết kế.
 | Q9 | Một cặp chỉ chạy một chiến thuật tại một thời điểm? | Registry, RiskGuard, magic number | Có, MVP giới hạn 1 chiến thuật Live mỗi cặp |
 | Q10 | ~~Lọc tin tức~~ | | **Đã chốt hướng:** giữ dữ liệu sự kiện trong kiểm định (FR-27); bộ lọc tin theo lịch là tham số chiến thuật (FR-26, phụ thuộc nguồn lịch tin lịch sử); RK-10 nhập tay làm lớp bảo vệ |
 | Q11 | ~~Lưu mã nguồn~~ | | **Đã chốt: Git trong D:\Work\Forex + GitHub private** |
-| Q12 | Phân phối app dạng file .exe (PyInstaller) hay chạy từ môi trường Python? | Đóng gói, M10 | Chạy từ môi trường `uv` trong MVP, đóng gói .exe ở bản phát hành |
-| Q13 | Ngôn ngữ giao diện: tiếng Việt, tiếng Anh, hay cả hai? | UI | Tiếng Anh cho thuật ngữ, tiếng Việt cho mô tả; hoặc chỉ tiếng Việt |
+| Q12 | ~~Phân phối app~~ | | **Đã chốt: PyInstaller + bộ cài Inno Setup (Setup.exe, cài/gỡ, shortcut)** |
+| Q13 | ~~Ngôn ngữ giao diện~~ | | **Đã chốt: tiếng Anh** |
 | Q14 | ~~Đồng tiền tài khoản~~ | | **USD** (sẽ xác minh bằng `account_info()` ở M1) |
 
 ---
@@ -703,4 +703,5 @@ Rủi ro chính: quét hàng nghìn tổ hợp trên cùng dữ liệu chắc ch
 | 0.5 | 2026-11-30 | Commission mặc định theo mức công bố IC Markets (3,5 USD/lot/chiều), chờ đối chiếu sao kê |
 | 0.8 | 2026-11-30 | Đính chính spread mục 3.3 (Raw demo 0,0–0,2 pip). Thêm FR-26 (bộ lọc tin theo lịch), FR-27 (giữ dữ liệu sự kiện lớn), mục 16.1 bộ máy tìm kiếm chiến thuật sau MVP (SR-01 → SR-07). Chốt hướng Q10 |
 | 0.7 | 2026-11-30 | Bổ sung mục 3.3 kết quả kiểm tra môi trường thực tế (MT5 demo); cập nhật các mục [CẦN XÁC MINH] đã kiểm chứng |
+| 0.9 | 2026-12-01 | Chốt Q12 (PyInstaller + Inno Setup) và Q13/FR-98 (UI tiếng Anh) |
 | 0.6 | 2026-11-30 | Demo 200 USD; thêm FR-33b vốn ảo 100 USD. Python 3.12 (máy có cả 2.7, dự án pin 3.12). Git + GitHub riêng tư |
