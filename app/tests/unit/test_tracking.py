@@ -263,6 +263,19 @@ def test_tracking_service(ctx: bootstrap.AppContext) -> None:  # noqa: F811, PLR
     kinds = {a.kind for a in service.alerts()}
     assert {"ea_halted", "signal_mismatch"} <= kinds
 
+    evidence = service.demo_evidence(version_id)  # G-5 input
+    assert evidence.since == rec.since.isoformat() if rec.since else False
+    assert evidence.ea_trades == 1
+    assert evidence.critical_events == 1  # the "halted" line
+    assert evidence.unreconciled == rec.paper_only + rec.ea_only + rec.exit_mismatches
+    assert rec.since is not None
+    assert evidence.weeks == pytest.approx((now[0] - rec.since) / timedelta(weeks=1))
+    assert evidence.paper_trades == status.paper_trades
+    assert evidence.expectancy_band_low is not None
+    assert len(service.journal(version_id)) == 3
+    with pytest.raises(TrackingError, match="not tracked"):
+        service.journal(99)
+
     again = service.run(update=False)
     assert again.ok
     assert again.versions[0].new_alerts == 0  # same conditions: no new alerts

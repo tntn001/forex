@@ -1,12 +1,24 @@
 from __future__ import annotations
 
+import importlib.util
 import logging
+import sys
 from collections.abc import Iterator
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
 from fxlab.config import CONFIG_ENV_VAR
+
+if importlib.util.find_spec("MetaTrader5") is None:
+    # Linux/macOS (NFR-10): the gateway module still imports; tests swap in their own fake
+    # for its ``mt5`` attribute. The constants are the ones it reads at import time.
+    _stub = ModuleType("MetaTrader5")
+    _stub.ACCOUNT_MARGIN_MODE_RETAIL_NETTING = 0  # type: ignore[attr-defined]
+    _stub.ACCOUNT_MARGIN_MODE_EXCHANGE = 1  # type: ignore[attr-defined]
+    _stub.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING = 2  # type: ignore[attr-defined]
+    sys.modules["MetaTrader5"] = _stub
 
 
 @pytest.fixture(autouse=True)

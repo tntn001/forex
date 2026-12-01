@@ -24,12 +24,14 @@ from fxlab.infra.storage.research_repository import ParquetResearchArtifacts, Sq
 from fxlab.infra.storage.tracking_repository import SqlTrackingRepository
 from fxlab.registry.versions import StrategyVersion
 from fxlab.rules.families import trend_params
+from fxlab.services.catalog import CatalogService
 from fxlab.services.ea_tests import EaTestService
 from fxlab.services.indicator_parity import IndicatorParityService
 from fxlab.services.market_data import MarketDataService
 from fxlab.services.registry import RegistryService
 from fxlab.services.research import ResearchService
 from fxlab.services.screening import ScreeningService
+from fxlab.services.settings import SettingsService
 from fxlab.services.strategy_parity import (
     StrategyParityResult,
     StrategyParityService,
@@ -122,6 +124,7 @@ def strategy_parity_service(ctx: AppContext, *, launch: bool) -> StrategyParityS
         repository=SqlMarketDataRepository(ctx.engine),
         exports=StrategyExportReader(mt5.common_files_dir),
         tester=tester,
+        commission_per_lot_side=ctx.settings.costs.commission_per_lot_side,
     )
 
 
@@ -133,6 +136,7 @@ def research_service(ctx: AppContext) -> ResearchService:
         store=SqlResearchRepository(ctx.engine),
         artifacts=ParquetResearchArtifacts(root.research_dir),
         code_version=str(ctx.code_version),
+        commission_per_lot_side=ctx.settings.costs.commission_per_lot_side,
     )
 
 
@@ -143,6 +147,7 @@ def screening_service(ctx: AppContext) -> ScreeningService:
         store=SqlResearchRepository(ctx.engine),
         code_version=str(ctx.code_version),
         config=ctx.settings.screening.to_config(),
+        commission_per_lot_side=ctx.settings.costs.commission_per_lot_side,
     )
 
 
@@ -163,6 +168,9 @@ def registry_service(ctx: AppContext) -> RegistryService:
         snapshots=SqlMarketDataRepository(ctx.engine),
         code_version=str(ctx.code_version),
         parity=parity,
+        demo=lambda version: tracking_service(ctx).demo_evidence(version.id),
+        thresholds=ctx.settings.gates.to_thresholds(),
+        commission_per_lot_side=ctx.settings.costs.commission_per_lot_side,
     )
 
 
@@ -185,4 +193,21 @@ def tracking_service(ctx: AppContext) -> TrackingService:
         catalog=SqlMarketDataRepository(ctx.engine),
         journals=EaJournals(ctx.settings.mt5.common_files_dir),
         updater=update,
+        commission_per_lot_side=ctx.settings.costs.commission_per_lot_side,
     )
+
+
+def catalog_service(ctx: AppContext) -> CatalogService:
+    """Read-only views of the stored data for the UI; never touches MT5."""
+    root = ctx.settings.paths
+    return CatalogService(
+        bars=ParquetBarStore(root.market_data_dir),
+        snapshots=SqlMarketDataRepository(ctx.engine),
+        research=SqlResearchRepository(ctx.engine),
+        artifacts=ParquetResearchArtifacts(root.research_dir),
+        symbols=ctx.settings.data.symbols,
+    )
+
+
+def settings_service(ctx: AppContext) -> SettingsService:
+    return SettingsService(SqlRegistryRepository(ctx.engine))

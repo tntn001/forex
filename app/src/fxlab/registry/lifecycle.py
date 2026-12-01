@@ -65,6 +65,15 @@ def required_gates(target: State) -> tuple[Gate, ...]:
     return _RULES[target][1] if target in _RULES else ()
 
 
+def is_human_only(target: State) -> bool:
+    """FR-72: whether reaching ``target`` is a person's step in the UI, with a reason."""
+    return target in _RULES and _RULES[target][2]
+
+
+def needs_reason(target: State) -> bool:
+    return is_human_only(target) or target in {State.SUSPENDED, State.RETIRED}
+
+
 def check_transition(
     source: State,
     target: State,
@@ -83,5 +92,5 @@ def check_transition(
         raise TransitionError(f"{source} -> {target} needs passed gates: {', '.join(missing)}")
     if human_only and channel is not Channel.UI:
         raise TransitionError(f"{source} -> {target} is done by a person in the UI (FR-72)")
-    if (human_only or target in {State.SUSPENDED, State.RETIRED}) and not (reason or "").strip():
+    if needs_reason(target) and not (reason or "").strip():
         raise TransitionError(f"{source} -> {target} needs a reason")

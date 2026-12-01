@@ -22,6 +22,7 @@ from fxlab.infra.storage.tables import (
 )
 from fxlab.research.walkforward import TimeRange
 from fxlab.screening.ranking import PairScreen
+from fxlab.services.catalog import ScreeningRecord, ScreeningRow
 from fxlab.services.research import NewStudy, StoredStudy, StudyStatus
 
 
@@ -108,6 +109,12 @@ class SqlResearchRepository:
         with self._engine.connect() as conn:
             row = conn.execute(select(studies).where(studies.c.id == study_id)).mappings().first()
         return StoredStudy(**row) if row else None
+
+    def studies(self, limit: int) -> list[StoredStudy]:
+        """The newest ``limit`` studies, newest first."""
+        query = select(studies).order_by(studies.c.id.desc()).limit(limit)
+        with self._engine.connect() as conn:
+            return [StoredStudy(**row) for row in conn.execute(query).mappings()]
 
     def windows(self, study_id: int) -> list[dict[str, Any]]:
         query = (
@@ -199,6 +206,42 @@ class SqlResearchRepository:
                     ],
                 )
         return int(key[0])
+
+    def screenings(self, limit: int) -> list[ScreeningRecord]:
+        """The newest ``limit`` pair screenings with their rows (best rank first)."""
+        runs = select(pair_screenings).order_by(pair_screenings.c.id.desc()).limit(limit)
+        with self._engine.connect() as conn:
+            headers = conn.execute(runs).mappings().all()
+            rows = conn.execute(
+                select(pair_screening_results)
+                .where(pair_screening_results.c.screening_id.in_([h["id"] for h in headers]))
+                .order_by(pair_screening_results.c.rank)
+            ).mappings()
+            pairs: dict[int, list[ScreeningRow]] = {}
+            for r in rows:
+                pairs.setdefault(r["screening_id"], []).append(
+                    ScreeningRow(
+                        symbol=r["symbol"],
+                        rank=r["rank"],
+                        score=r["score"],
+                        passed=r["passed"],
+                        rejections=tuple(r["rejections"]),
+                        components=dict(r["components"]),
+                        metrics=dict(r["metrics"]),
+                    )
+                )
+        return [
+            ScreeningRecord(
+                id=h["id"],
+                run_at=h["run_at"],
+                snapshot_id=h["snapshot_id"],
+                window_from=h["window_from"],
+                window_to=h["window_to"],
+                code_version=h["code_version"],
+                pairs=pairs.get(h["id"], []),
+            )
+            for h in headers
+        ]
 
 
 class ParquetResearchArtifacts:

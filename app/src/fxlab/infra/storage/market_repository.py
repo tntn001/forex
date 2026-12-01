@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, fields, replace
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, Engine, insert, select
+from sqlalchemy import ColumnElement, Engine, RowMapping, insert, select
 
 from fxlab.domain.symbols import SymbolSpec
 from fxlab.infra.storage.tables import (
@@ -19,6 +19,21 @@ from fxlab.marketdata.quality import QualityReport
 from fxlab.marketdata.spread import SpreadHourStats
 
 _SPEC_FIELDS = tuple(f.name for f in fields(SymbolSpec))
+_QUALITY_FIELDS = tuple(f.name for f in fields(QualityReport))
+
+
+def _snapshot_record(row: RowMapping) -> SnapshotRecord:
+    return SnapshotRecord(
+        id=row["id"],
+        content_hash=row["content_hash"],
+        symbols=tuple(row["symbols"]),
+        from_utc=row["from_utc"],
+        to_utc=row["to_utc"],
+        bars=row["bars"],
+        location=row["location"],
+        created_at=row["created_at"],
+        code_version=row["code_version"],
+    )
 
 
 class SqlMarketDataRepository:
@@ -63,19 +78,23 @@ class SqlMarketDataRepository:
             query = query.where(condition)
         with self._engine.connect() as conn:
             row = conn.execute(query).mappings().first()
-        if row is None:
-            return None
-        return SnapshotRecord(
-            id=row["id"],
-            content_hash=row["content_hash"],
-            symbols=tuple(row["symbols"]),
-            from_utc=row["from_utc"],
-            to_utc=row["to_utc"],
-            bars=row["bars"],
-            location=row["location"],
-            created_at=row["created_at"],
-            code_version=row["code_version"],
+        return None if row is None else _snapshot_record(row)
+
+    def snapshots(self, limit: int) -> list[SnapshotRecord]:
+        """The newest ``limit`` snapshots, newest first."""
+        query = select(data_snapshots).order_by(data_snapshots.c.id.desc()).limit(limit)
+        with self._engine.connect() as conn:
+            return [_snapshot_record(row) for row in conn.execute(query).mappings()]
+
+    def quality_reports(self, snapshot_id: int) -> list[QualityReport]:
+        query = (
+            select(data_quality_reports)
+            .where(data_quality_reports.c.snapshot_id == snapshot_id)
+            .order_by(data_quality_reports.c.symbol)
         )
+        with self._engine.connect() as conn:
+            rows = conn.execute(query).mappings().all()
+        return [QualityReport(**{name: row[name] for name in _QUALITY_FIELDS}) for row in rows]
 
     def add_snapshot(self, record: SnapshotRecord, reports: list[QualityReport]) -> SnapshotRecord:
         values = asdict(record)

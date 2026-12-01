@@ -107,4 +107,4 @@ def test_running_terminals_parses_process_paths(monkeypatch: pytest.MonkeyPatch)
         "run",
         lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=out, stderr=""),
     )
-    assert runner.running_terminals() == [Path("C:/MT5/terminal64.exe")]
+    assert runner.running_terminals() == [Path("C:\\MT5\\terminal64.exe")]

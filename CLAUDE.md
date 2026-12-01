@@ -31,6 +31,17 @@ Requirements: `docs/01_Technical_Requirements_MVP.md` (source of truth; mileston
   never let a test touch the real MT5 Common/Files.
 - Backtest golden (M3): `tests/golden/expected/*.json` changes only after review; accept with
   `$env:FXLAB_UPDATE_GOLDEN = "1"; uv run pytest tests/golden`.
+- Desktop UI (M9): `uv run fxlab-ui`; screens in `src/fxlab/ui/pages`, long tasks through
+  `fxlab.ui.jobs` (never on the UI thread). Approved/Live/rollback only via the Registry sign-off
+  dialog (reason + typed confirmation; the audit keeps the gate results). UI tests use pytest-qt
+  offscreen with the fake gateway and patch `fxlab.ui.widgets.ask_*/show_*`. Report:
+  docs/06_M9_M10_Report.md. UI language: English (Q13).
+- G-5: `version gate ID G5` judges `TrackingService.demo_evidence` (DemoForward only). Costs and
+  gate thresholds come from settings `[costs]`/`[gates]`; the Settings screen audits each change.
+- Release (M10, Windows): `.\tools\build-release.ps1` (PyInstaller `app/packaging/fxlab.spec` +
+  Inno Setup `fxlab.iss`, output `release/`). Operations guide: docs/05_Operations_Guide.md.
+- Linux/cloud: `./check.sh` (needs `libegl1` for Qt; sets `UV_PYTHON=python3.12` because
+  `.python-version` pins the Windows patch release). MT5 is absent there: tests stub it.
 - New migration: `uv run alembic revision -m "..."` (files in `src/fxlab/infra/storage/migrations/versions`)
 
 ## Rules

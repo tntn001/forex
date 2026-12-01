@@ -3,7 +3,9 @@
 Lookup order for the settings file:
 1. the path given explicitly (``--config`` on the CLI),
 2. the ``FXLAB_CONFIG`` environment variable,
-3. none: built-in defaults are used.
+3. ``fxlab.toml`` in the default per-user data folder, if it exists (the file the desktop
+   app's Settings screen saves when no other file was given),
+4. none: built-in defaults are used.
 
 Relative paths inside a settings file are resolved against the folder of that file,
 so the result does not depend on the current working directory.
@@ -15,15 +17,19 @@ import os
 import tomllib
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from fxlab.backtest.costs import DEFAULT_COMMISSION_PER_LOT_SIDE
+from fxlab.registry.gates import GateThresholds
 from fxlab.screening.ranking import ScreeningConfig
 
 _SCREENING = ScreeningConfig()
+_GATES = GateThresholds()
 
 CONFIG_ENV_VAR = "FXLAB_CONFIG"
+DEFAULT_CONFIG_NAME = "fxlab.toml"
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
@@ -119,20 +125,66 @@ class ScreeningSettings(_Section):
         return ScreeningConfig(**self.model_dump())
 
 
+class CostSettings(_Section):
+    """Cost model inputs that are not read from MT5 (Q16: published Raw Spread commission)."""
+
+    commission_per_lot_side: float = Field(default=DEFAULT_COMMISSION_PER_LOT_SIDE, ge=0)
+
+
+class GateSettings(_Section):
+    """Gate thresholds of section 9 (Q4: the proposals until the owner changes them)."""
+
+    g2_min_profit_factor: float = Field(default=_GATES.g2_min_profit_factor, gt=0)
+    g2_max_drawdown_pct: float = Field(default=_GATES.g2_max_drawdown_pct, gt=0, le=100)
+    g2_mc_limit: float = Field(default=_GATES.g2_mc_limit, gt=0, le=1)
+    g2_mc_trades: int = Field(default=_GATES.g2_mc_trades, ge=1)
+    g2_mc_max_probability: float = Field(default=_GATES.g2_mc_max_probability, ge=0, le=1)
+    g2_min_trades: int = Field(default=_GATES.g2_min_trades, ge=1)
+    g2_min_profitable_windows: float = Field(default=_GATES.g2_min_profitable_windows, ge=0, le=1)
+    g2_min_efficiency: float = Field(default=_GATES.g2_min_efficiency, ge=0)
+    g3_min_profit_factor: float = Field(default=_GATES.g3_min_profit_factor, gt=0)
+    g3_max_drawdown_pct: float = Field(default=_GATES.g3_max_drawdown_pct, gt=0, le=100)
+    g4_min_match: float = Field(default=_GATES.g4_min_match, ge=0, le=1)
+    g4_max_pnl_diff: float = Field(default=_GATES.g4_max_pnl_diff, ge=0)
+    g5_min_weeks: float = Field(default=_GATES.g5_min_weeks, ge=0)
+    g5_min_trades: int = Field(default=_GATES.g5_min_trades, ge=0)
+
+    def to_thresholds(self) -> GateThresholds:
+        return GateThresholds(**self.model_dump())
+
+
+class TrackingSettings(_Section):
+    """Shadow tracking schedule of the desktop app (M8): a pass after every H1 close."""
+
+    watch_on_start: bool = False  # start the watch when the desktop app opens
+    update_bars: bool = True  # each pass downloads new bars from MT5 first
+
+
 class Settings(_Section):
     paths: PathsSettings = Field(default_factory=PathsSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     mt5: Mt5Settings = Field(default_factory=Mt5Settings)
     data: DataSettings = Field(default_factory=DataSettings)
     screening: ScreeningSettings = Field(default_factory=ScreeningSettings)
+    costs: CostSettings = Field(default_factory=CostSettings)
+    gates: GateSettings = Field(default_factory=GateSettings)
+    tracking: TrackingSettings = Field(default_factory=TrackingSettings)
     source_file: Path | None = Field(default=None, exclude=True)
+
+
+def default_config_path() -> Path:
+    """Where the desktop app keeps its settings file when none was given."""
+    return default_data_dir() / DEFAULT_CONFIG_NAME
 
 
 def resolve_config_path(explicit: Path | None) -> Path | None:
     if explicit is not None:
         return explicit
     from_env = os.environ.get(CONFIG_ENV_VAR)
-    return Path(from_env) if from_env else None
+    if from_env:
+        return Path(from_env)
+    default = default_config_path()
+    return default if default.is_file() else None
 
 
 def load_settings(explicit: Path | None = None) -> Settings:
@@ -163,3 +215,79 @@ def load_settings(explicit: Path | None = None) -> Settings:
             "source_file": path,
         }
     )
+
+
+# ---------------------------------------------------------------------- writing
+
+
+def _toml_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return repr(value)
+    if isinstance(value, date):
+        return value.isoformat()  # a TOML local date, not a string
+    if isinstance(value, Path):
+        value = str(value)
+    if isinstance(value, str):
+        return "'" + value + "'" if "'" not in value and "\n" not in value else _basic(value)
+    if isinstance(value, list | tuple):
+        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    raise TypeError(f"cannot write {type(value).__name__} to TOML")
+
+
+def _basic(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return f'"{escaped}"'
+
+
+def _toml_key(key: str) -> str:
+    return key if key.replace("_", "").replace("-", "").isalnum() else _basic(key)
+
+
+def settings_toml(settings: Settings) -> str:
+    """The settings as a TOML document that ``load_settings`` reads back to equal settings.
+
+    Paths are written as absolute paths; ``None`` values (e.g. no terminal path) are left out.
+    """
+    lines = [
+        "# FX Lab settings, written by the desktop app. Never put MT5 passwords here (NFR-06).",
+    ]
+    for section in (f for f in Settings.model_fields if f != "source_file"):
+        model = getattr(settings, section)
+        nested: dict[str, dict[str, Any]] = {}
+        lines += ["", f"[{section}]"]
+        for key, value in model.model_dump().items():
+            if value is None:
+                continue
+            if isinstance(value, dict):
+                nested[key] = value
+                continue
+            lines.append(f"{_toml_key(key)} = {_toml_value(value)}")
+        for key, table in nested.items():
+            lines += ["", f"[{section}.{_toml_key(key)}]"]
+            lines += [f"{_toml_key(k)} = {_toml_value(v)}" for k, v in table.items()]
+    return "\n".join(lines) + "\n"
+
+
+def save_settings(settings: Settings, path: Path) -> Settings:
+    """Write ``settings`` to ``path`` (atomically) and return them as loaded from there."""
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(settings_toml(settings), encoding="utf-8")
+    temporary.replace(path)
+    return load_settings(path)
+
+
+def changed_values(old: Settings, new: Settings) -> dict[str, list[Any]]:
+    """``section.key -> [old, new]`` for every setting that differs (for the audit log)."""
+    before = old.model_dump(mode="json")
+    after = new.model_dump(mode="json")
+    changes: dict[str, list[Any]] = {}
+    for section, values in after.items():
+        for key, value in values.items():
+            previous = before[section].get(key)
+            if previous != value:
+                changes[f"{section}.{key}"] = [previous, value]
+    return changes

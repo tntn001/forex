@@ -34,6 +34,10 @@ dev = [
     "pytest-qt>=4.4",
     "ruff>=0.8",
 ]
+# Release build only (M10): `uv sync --group release`, then tools/build-release.ps1.
+release = [
+    "pyinstaller>=6.11",
+]
 
 [build-system]
 requires = ["hatchling>=1.25"]
@@ -58,6 +62,7 @@ ignore = ["PLR2004"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004", "DTZ001"]  # naive datetimes model the server wall clock
 "src/fxlab/infra/storage/migrations/versions/*" = ["N999"]
+"src/fxlab/ui/**" = ["PLR0915"]  # a screen's constructor lays out all of its widgets
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]

@@ -8,10 +8,11 @@ template Expert Advisor. Requirements: [docs/01_Technical_Requirements_MVP.md](d
 | `app/` | Python 3.12 desktop app and CLI (`fxlab`), managed with `uv` |
 | `config/` | Example settings file (`fxlab.example.toml`) |
 | `docs/` | Requirements and design documents |
-| `check.ps1` | Runs all checks (format, lint, type check, import rules, tests). Code is kept local, no CI server |
-| `tools/` | MQL5 helper scripts (`tools/mql5`) and `install-mql5-tools.ps1`, which copies and compiles them into the MT5 data folder |
+| `ea/` | MQL5 template EA and its include files |
+| `check.ps1`, `check.sh` | Run all checks (format, lint, type check, import rules, tests) on Windows / Linux. No CI server |
+| `tools/` | MQL5 helper scripts (`tools/mql5`), `install-mql5-tools.ps1` (copies and compiles them into the MT5 data folder), `build-release.ps1` (Windows installer) |
 
-`ea/` (MQL5 template EA) is added in M4.
+Operating FX Lab: [docs/05_Operations_Guide.md](docs/05_Operations_Guide.md).
 
 ## Quick start
 
@@ -22,7 +23,7 @@ uv run fxlab info
 uv run fxlab-ui
 ```
 
-Before each commit run `./check.ps1`, or install the git hooks once: `uv run --directory app pre-commit install`.
+Before each commit run `./check.ps1` (`./check.sh` on Linux), or install the git hooks once: `uv run --directory app pre-commit install`.
 
 ## Safety
 
